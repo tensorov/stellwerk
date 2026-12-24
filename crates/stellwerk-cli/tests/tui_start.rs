@@ -114,7 +114,6 @@ fn real_pi_reason_is_constant() {
         r.contains("model transport"),
         "reason must mention model transport"
     );
-    assert!(r.contains("N2-00"), "reason must reference N2-00");
     assert!(
         r.contains("pre-execution authorization"),
         "reason must mention pre-execution authorization"

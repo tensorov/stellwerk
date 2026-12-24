@@ -106,7 +106,7 @@ fn tool_for(risk: ToolRisk) -> (&'static str, &'static str) {
 fn holds_any_data() -> ModelBinding {
     ModelBinding {
         id: "b".into(),
-        provider: "neuraldeep".into(),
+        provider: "host".into(),
         model_id: "m".into(),
         data_class: DataClass::Personal,
         retention: RetentionClass::FirstParty,

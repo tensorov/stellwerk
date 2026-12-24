@@ -1,4 +1,4 @@
-//! N2-00b: Call resolution — Before effect; first not-`Allow` Stops the flow. Negative test: called, no effect, tail not requested.
+//! Call resolution — Before effect; first not-`Allow` Stops the flow. Negative test: called, no effect, tail not requested.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;

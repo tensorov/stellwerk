@@ -745,10 +745,14 @@ fn collect_assistant(value: &serde_json::Value, last: &mut String) {
 }
 
 fn build_binding() -> ModelBinding {
+    let model_id = std::env::var(crate::host_model::MODEL_ID_ENV)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "unconfigured".to_string());
     ModelBinding {
         id: "build".to_string(),
-        provider: "neuraldeep".to_string(),
-        model_id: crate::plan::HOST_MODEL_ID.to_string(),
+        provider: "host".to_string(),
+        model_id,
         data_class: DataClass::Public,
         retention: RetentionClass::FirstParty,
         context_window: 138_336,

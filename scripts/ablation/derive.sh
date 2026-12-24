@@ -12,16 +12,16 @@
 #   commands_diet        = V5h - V5x
 #   residual_core        = V5x - V0       (tax remaining after maximum diet)
 #   micro_residual       = V6 - V1        (micro-worker stack inside OMO versus clean+polyforge)
-#   sisyphus_override_delta = V7 - V5x
+#   override_delta = V7 - V5x
 #   clean_advantage      = V6 - V9        (OMO on micro-agent against clean micro runtime)
 #   session_repeat       = V6b - V6
-#   qwen_scale (V1/B)    = 9415 / V1      (polyforge is included in both)
-#   qwen_scale (V0/A)    = 8602 / V0      (sanity)
-#   V6_qwen_est          = V6 * (9415 / V1)
-#   V7_qwen_est          = V7 * (9415 / V1)
+#   model_scale (V1/B)   = 9415 / V1      (MCP is included in both)
+#   model_scale (V0/A)   = 8602 / V0      (sanity)
+#   V6_model_est         = V6 * (9415 / V1)
+#   V7_model_est         = V7 * (9415 / V1)
 #
-# Constants qwen (from briefing, model neuraldeep/qwen3.6-unlim-noreason):
-#   A_qwen = 8602  (clean OpenCode), B_qwen = 9415  (A + polyforge MCP)
+# Model-specific token constants from the calibration run:
+#   A_model = 8602  (clean OpenCode), B_model = 9415  (A + MCP)
 
 set -euo pipefail
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"

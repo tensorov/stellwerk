@@ -10,7 +10,7 @@ description = "Attested agent orchestration workspace with evidence-gated task e
 repository = "https://github.com/stellwerk-rs/stellwerk"
 homepage = "https://github.com/stellwerk-rs/stellwerk"
 readme = "README.md"
-authors = ["Aleksei Molchanov <aleksei.v.molchanov@gmail.com>"]
+authors = ["Stellwerk Contributors"]
 
 [workspace.dependencies]
 clap       = { version = "4.6.7", features = ["derive"] }

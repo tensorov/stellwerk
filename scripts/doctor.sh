@@ -63,14 +63,14 @@ else
     token_root=
 fi
 if [ -n "$token_root" ]; then
-    token_path=$token_root/stellwerk/neuraldeep.token
+    token_path=$token_root/stellwerk/model.token
 else
     token_path=
 fi
 if [ -n "$token_path" ] && [ -f "$token_path" ] && [ -r "$token_path" ] && [ -s "$token_path" ]; then
     printf 'token: OK (%s)\n' "$token_path"
 else
-    printf 'token: MISSING (need a readable non-empty $XDG_CONFIG_HOME/stellwerk/neuraldeep.token)\n'
+    printf 'token: MISSING (need a readable non-empty $XDG_CONFIG_HOME/stellwerk/model.token)\n'
     failed=1
 fi
 

@@ -50,6 +50,14 @@ runs:
         esac
         actual="$(sha256sum "$archive" | awk '{ print $1 }')"
         [ "$actual" = "$expected" ] || fail "package SHA-256 mismatch"
+        while IFS= read -r entry; do
+          case "$entry" in
+            /*|..|../*|*/..|*/../*) fail "package contains unsafe path: $entry" ;;
+          esac
+        done < <(tar -tzf "$archive")
+        if tar -tvzf "$archive" | grep -qE '^[lh]'; then
+          fail "package contains links"
+        fi
         tar -xzf "$archive" -C "$work"
         pkg=""
         for candidate in "$work"/stellwerk-*; do

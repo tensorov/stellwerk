@@ -41,7 +41,7 @@ printf '// stub extension\n' > "$EXT"
 
 XDG="$TMP/config"
 mkdir -p "$XDG/stellwerk"
-TOKEN="$XDG/stellwerk/neuraldeep.token"
+TOKEN="$XDG/stellwerk/model.token"
 printf 'stub-token-value\n' > "$TOKEN"
 
 # Minimal bin dir with only the externals doctor.sh needs (sh + grep),

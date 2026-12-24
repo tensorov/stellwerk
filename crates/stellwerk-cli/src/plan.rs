@@ -4,11 +4,11 @@
 //! Boundaries of this step:
 //!
 //! * Controlling model **does not receive** raw bash/edit/write. Its configuration
-//!   (`PLANNER_CONFIG_JSON`) disables all tools; transport sends it
+//!   (`planner_config_json`) disables all tools; transport sends it
 //!   `opencode` through `OPENCODE_CONFIG`, without touching the owner's project configuration.
 //! * Model **does not approve the plan**. «The plan is approved» in the mouth of the model — text;
 //!   approval exists only as `PlanSession::approve()` on person press.
-//! * Build **not executed**: no executor (N2-00h3b), and this is explicitly named
+//! * Build **not executed**: no executor in this slice, and this is explicitly named
 //!   (`build_hint`), but not illustrated. Access to execution is already
 //!   checked in substance (`build_request`): unapproved plan, foreign snapshot and plan,
 //!   made without transport, rejected here.
@@ -41,21 +41,24 @@ use stellwerk_task::m5::secrets::{read_token_outside, TokenProxy};
 /// Agent name in the transport configuration.
 pub const PLANNER_AGENT: &str = "stellwerk-planner";
 
-/// Scheduler model. The only active route of this environment to DeepSeek;
-/// Pi 0.87 does not know this provider at all (`pi auth check --provider deepseek`
-/// → `not_ready`)], therefore OpenCode was chosen instead of Pi RPC.
-pub const PLANNER_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
+/// Environment variable naming the OpenCode planner model. Absence is an explicit
+/// unconfigured state, not a private default.
+pub const PLANNER_MODEL_ENV: &str = "STELLWERK_PLANNER_MODEL";
 
-/// Address and model for mode `host`. Confirmed by owner; bare is sent in the body
-/// id — prefix `neuraldeep/` This is a Pi route, not a field of an OpenAI-compatible API.
-pub const HOST_BASE_URL: &str = "https://api.neuraldeep.ru/v1";
-pub const HOST_MODEL_ID: &str = "qwen3.6-unlim-xl-noreason";
+pub fn planner_model() -> Result<String, String> {
+    std::env::var(PLANNER_MODEL_ENV)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            format!("model setting `planner_model` is not configured; set `{PLANNER_MODEL_ENV}`")
+        })
+}
 
 /// Literal reason why Build is unavailable in this slice. This is not a placeholder:
-/// nor `model transport` (N2-00), nor blocking pre-execution authorization
+/// nor `model transport`, nor blocking pre-execution authorization
 /// Tools initiated by the model are not built.
 /// What actually happens with Build on this screen. The text depends on the stage, because
-/// «unavailable» stopped being true after N2-00h3d, and the promise «launched» until the run —
+/// the Build hint names the actual precondition rather than claiming it is unavailable —
 /// Lie of the same kind.
 fn build_hint(stage: Stage) -> &'static str {
     match stage {
@@ -67,30 +70,31 @@ fn build_hint(stage: Stage) -> &'static str {
     }
 }
 
-/// Scheduler configuration for `opencode`: agent without mutating, executing, and network tools. The only enabled tool is scoped
-/// left in place for convenience, as the free-tier environment gateway `read`.
-///
-/// `read` is not for convenience, but because the free-tier environment gateway
-/// rejects the request, which has no remaining read-family tool:
-/// `{"tools": {"bash": false, ...}}` with disabled `read` gives
-/// `403 FreeTierError: can only be used from within OpenCode`, and the configuration with
-/// one `read` — is accepted. The invariant «no raw bash/edit/write» is preserved:
-/// `bash`, `edit`, `write`, `patch`, `task`, `webfetch` disabled, and `read`
-/// limited by the working directory (requests outside of it return tool error).
-pub const PLANNER_CONFIG_JSON: &str = r#"{
+/// Scheduler configuration for `opencode`: agent without mutating, executing, or
+/// network tools. Only scoped `read` is enabled; `bash`, `edit`, `write`, `patch`,
+/// `task`, and `webfetch` are disabled.
+pub fn planner_config_json(model: &str) -> Result<String, String> {
+    if model.trim().is_empty() {
+        return Err("model setting `planner_model` is not configured".to_string());
+    }
+    let encoded = serde_json::to_string(model).map_err(|e| format!("planner model: {e}"))?;
+    Ok(format!(
+        r#"{{
   "$schema": "https://opencode.ai/config.json",
-  "agent": {
-    "stellwerk-planner": {
+  "agent": {{
+    "stellwerk-planner": {{
       "description": "Stellwerk planner: scoped read-only inspection; no mutation, exec, or network.",
-      "model": "opencode/deepseek-v4.1-flash-free",
-      "tools": {
+      "model": {encoded},
+      "tools": {{
         "bash": false, "edit": false, "write": false, "read": true,
         "glob": false, "grep": false, "list": false, "patch": false,
         "webfetch": false, "task": false, "todowrite": false
-      }
-    }
-  }
-}"#;
+      }}
+    }}
+  }}
+}}"#
+    ))
+}
 
 /// Scheduler mode. `Host` — our transport, `Opencode` — prompt debugging path: going through it
 /// passes by the gate and budget, so Build will not accept it (00h3).
@@ -778,7 +782,8 @@ impl LiveTransport {
     pub fn ask(&mut self, prompt: &str) -> Result<Receiver<TransportEvent>, String> {
         match &mut self.channel {
             Channel::Opencode { child, scratch } => {
-                let config = write_planner_config(scratch)?;
+                let model = planner_model()?;
+                let config = write_planner_config(scratch, &model)?;
                 let mut process = Command::new("opencode")
                     .args([
                         "run",
@@ -853,10 +858,9 @@ impl LiveTransport {
                     Some(host) => std::sync::Arc::clone(host),
                     None => {
                         let (tx, rx) = mpsc::channel();
-                        let built =
-                            crate::host_model::ModelConfig::from_env(HOST_BASE_URL, HOST_MODEL_ID)
-                                .map_err(crate::planner_host::PlannerError::Model)
-                                .and_then(|config| PlannerHost::prepare(config, scratch, &[]));
+                        let built = crate::host_model::ModelConfig::from_environment()
+                            .map_err(crate::planner_host::PlannerError::Model)
+                            .and_then(|config| PlannerHost::prepare(config, scratch, &[]));
                         match built {
                             Ok(host) => {
                                 let host = std::sync::Arc::new(host);
@@ -902,11 +906,12 @@ impl LiveTransport {
     }
 }
 
-fn write_planner_config(scratch: &Path) -> Result<PathBuf, String> {
+fn write_planner_config(scratch: &Path, model: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(scratch)
         .map_err(|e| format!("create scratch `{}`: {e}", scratch.display()))?;
     let path = scratch.join("stellwerk-planner.json");
-    std::fs::write(&path, PLANNER_CONFIG_JSON).map_err(|e| format!("write planner config: {e}"))?;
+    let contents = planner_config_json(model)?;
+    std::fs::write(&path, contents).map_err(|e| format!("write planner config: {e}"))?;
     Ok(path)
 }
 
@@ -951,7 +956,9 @@ pub fn build_backend_at_url(
 }
 
 pub fn build_backend_at(token_path: &Path) -> Result<HttpBackend, String> {
-    build_backend_at_url(HOST_BASE_URL, HOST_MODEL_ID, token_path)
+    let config = ModelConfig::from_options(None, None, Some(token_path))
+        .map_err(|why| format!("configuration: {why}"))?;
+    build_backend_at_url(config.base_url(), config.model_id(), config.token_path())
 }
 
 /// Picks up the backend by explicit address and model. The token path can be passed
@@ -962,20 +969,14 @@ pub fn build_backend_for(
     model_id: &str,
     token_path: Option<&Path>,
 ) -> Result<HttpBackend, String> {
-    let path = match token_path {
-        Some(path) => path.to_path_buf(),
-        None => ModelConfig::from_env(base_url, model_id)
-            .map_err(|why| format!("configuration: {why}"))?
-            .token_path()
-            .to_path_buf(),
-    };
-    build_backend_at_url(base_url, model_id, &path)
+    let config = ModelConfig::from_options(Some(base_url), Some(model_id), token_path)
+        .map_err(|why| format!("configuration: {why}"))?;
+    build_backend_at_url(config.base_url(), config.model_id(), config.token_path())
 }
 
 pub fn build_backend() -> Result<HttpBackend, String> {
-    let config = ModelConfig::from_env(HOST_BASE_URL, HOST_MODEL_ID)
-        .map_err(|why| format!("configuration: {why}"))?;
-    build_backend_at(config.token_path())
+    let config = ModelConfig::from_environment().map_err(|why| format!("configuration: {why}"))?;
+    build_backend_at_url(config.base_url(), config.model_id(), config.token_path())
 }
 
 fn pi_program() -> Result<PathBuf, String> {

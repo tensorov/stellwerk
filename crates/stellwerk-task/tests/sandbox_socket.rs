@@ -1,4 +1,4 @@
-//! Specification N2-00c: channel model — Unix socket, received only for reading.
+//! channel model — Unix socket, received only for reading.
 //!
 //! The network is not opened. `--unshare-net` It remains in place. The socket is in the writable tree.
 //! It is rejected until the agent starts — otherwise, it would have blocked the socket by binding the working copy.

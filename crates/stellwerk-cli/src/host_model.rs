@@ -16,8 +16,15 @@ use stellwerk_task::m5::model_backend::HttpBackend;
 use stellwerk_task::m5::model_transport::{BackendError, ModelProxy, Served};
 use stellwerk_task::m5::secrets::{read_token_outside, SecretError, TokenProxy};
 
-/// The name of the environment variable under which the token resides in Pi. It is also the name of the secret in the refusal.
-const TOKEN_NAME: &str = "NEURALDEEP_TOKEN";
+/// Public environment variables for the model endpoint and model identifier.
+pub const BASE_URL_ENV: &str = "STELLWERK_MODEL_BASE_URL";
+pub const MODEL_ID_ENV: &str = "STELLWERK_MODEL_ID";
+/// Optional override for the token file path.
+pub const TOKEN_PATH_ENV: &str = "STELLWERK_MODEL_TOKEN_FILE";
+
+/// Label used when reporting a missing or invalid secret.
+const TOKEN_NAME: &str = "STELLWERK_MODEL_TOKEN";
+const TOKEN_FILE: &str = "model.token";
 
 /// What went wrong during the build of the entry point.
 #[derive(Debug)]
@@ -75,22 +82,75 @@ impl ModelConfig {
         })
     }
 
-    /// Token path by owner rule: `$XDG_CONFIG_HOME/stellwerk/neuraldeep.token`,
-    /// and when it is absent `XDG_CONFIG_HOME` — `$HOME/.config/stellwerk/neuraldeep.token`.
+    /// Token path by public convention: `$STELLWERK_MODEL_TOKEN_FILE` when set,
+    /// otherwise `$XDG_CONFIG_HOME/stellwerk/model.token`, and when that is
+    /// absent `$HOME/.config/stellwerk/model.token`.
     pub fn from_env(base_url: &str, model_id: &str) -> Result<Self, HostModelError> {
-        let path = token_path(
-            std::env::var_os("XDG_CONFIG_HOME"),
-            std::env::var_os("HOME"),
-        )
-        .ok_or(HostModelError::Unconfigured {
+        let path = token_path_from_env().ok_or(HostModelError::Unconfigured {
             field: "token_path",
         })?;
         Self::with_token_path(base_url, model_id, path)
     }
 
+    /// Resolve complete configuration from explicit options and public environment
+    /// variables. Missing values stay an explicit `Unconfigured` state.
+    pub fn from_options(
+        base_url: Option<&str>,
+        model_id: Option<&str>,
+        token_path: Option<&Path>,
+    ) -> Result<Self, HostModelError> {
+        let base_url = match base_url.filter(|value| !value.trim().is_empty()) {
+            Some(value) => value.to_owned(),
+            None => required_env(BASE_URL_ENV, "base_url")?,
+        };
+        let model_id = match model_id.filter(|value| !value.trim().is_empty()) {
+            Some(value) => value.to_owned(),
+            None => required_env(MODEL_ID_ENV, "model_id")?,
+        };
+        let path = match token_path {
+            Some(path) => path.to_path_buf(),
+            None => token_path_from_env().ok_or(HostModelError::Unconfigured {
+                field: "token_path",
+            })?,
+        };
+        Self::with_token_path(&base_url, &model_id, path)
+    }
+
+    /// Resolve all three values from the environment.
+    pub fn from_environment() -> Result<Self, HostModelError> {
+        Self::from_options(None, None, None)
+    }
+
+    pub fn base_url(&self) -> &str {
+        &self.base_url
+    }
+
+    pub fn model_id(&self) -> &str {
+        &self.model_id
+    }
+
     pub fn token_path(&self) -> &Path {
         &self.token_path
     }
+}
+
+fn required_env(name: &str, field: &'static str) -> Result<String, HostModelError> {
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or(HostModelError::Unconfigured { field })
+}
+
+fn token_path_from_env() -> Option<PathBuf> {
+    std::env::var_os(TOKEN_PATH_ENV)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            token_path(
+                std::env::var_os("XDG_CONFIG_HOME"),
+                std::env::var_os("HOME"),
+            )
+        })
 }
 
 fn token_path(
@@ -101,7 +161,7 @@ fn token_path(
         Some(value) if !value.is_empty() => PathBuf::from(value),
         _ => PathBuf::from(home?).join(".config"),
     };
-    Some(root.join("stellwerk").join("neuraldeep.token"))
+    Some(root.join("stellwerk").join(TOKEN_FILE))
 }
 
 /// Collected entry point. The token is already inside the proxy and does not exit outside.
@@ -175,17 +235,16 @@ impl fmt::Debug for HostModel {
 mod tests {
     use super::token_path;
 
-    /// Both paths — under `stellwerk/neuraldeep.token`: the filename should not depend on
-    /// whether it is set `XDG_CONFIG_HOME`.
+    /// Both paths use the same public token filename regardless of `XDG_CONFIG_HOME`.
     #[test]
     fn the_token_path_follows_xdg_and_falls_back_to_home() {
         let xdg = token_path(Some("/xdg".into()), Some("/home/human".into())).expect("xdg is set");
-        assert_eq!(xdg, std::path::Path::new("/xdg/stellwerk/neuraldeep.token"));
+        assert_eq!(xdg, std::path::Path::new("/xdg/stellwerk/model.token"));
 
         let home = token_path(None, Some("/home/human".into())).expect("home is set");
         assert_eq!(
             home,
-            std::path::Path::new("/home/human/.config/stellwerk/neuraldeep.token")
+            std::path::Path::new("/home/human/.config/stellwerk/model.token")
         );
 
         assert!(token_path(None, None).is_none(), "nothing to substitute");

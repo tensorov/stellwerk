@@ -1,4 +1,4 @@
-//! N2-00f: Pi in. `bwrap --unshare-net`; no `pi`/`bwrap` — fall, no gate — no effect.
+//! Pi in. `bwrap --unshare-net`; no `pi`/`bwrap` — fall, no gate — no effect.
 #[cfg(feature = "real-pi")]
 use serde_json::json;
 #[cfg(feature = "real-pi")]
@@ -199,7 +199,7 @@ fn call(risk: ToolRisk, interactive: bool) -> Call {
         module: "stellwerk-task".to_string(),
         risk,
         data: DataClass::Public,
-        model: serde_json::from_str(r#"{"id":"b1","provider":"neuraldeep","model_id":"qwen3.6-unlim-xl-noreason","data_class":"public","retention":"first_party","context_window":138336,"max_output":41500,"budget_tokens_per_task":100000}"#).expect("binding"),
+        model: serde_json::from_str(r#"{"id":"b1","provider":"host","model_id":"test-model","data_class":"public","retention":"first_party","context_window":138336,"max_output":41500,"budget_tokens_per_task":100000}"#).expect("binding"),
         interactive,
     }
 }

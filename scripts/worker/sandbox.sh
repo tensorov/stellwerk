@@ -19,6 +19,12 @@ set -uo pipefail
 
 sandbox_create() {
   local repo="$1" ref="$2" tag="$3" root="${SANDBOX_ROOT:-/tmp/stellwerk-sandbox}"
+  case "$tag" in
+    ""|.|..|*[!A-Za-z0-9._-]*|*..*)
+      echo "BLOCKED: unsafe sandbox tag: $tag" >&2
+      return 2
+      ;;
+  esac
   local sb="$root/$tag"
   rm -rf "$sb" "$sb.base"
   mkdir -p "$sb" "$sb.base"

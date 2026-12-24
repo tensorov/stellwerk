@@ -1,6 +1,6 @@
 //! Raw Linux seccomp-user-notification and `SCM_RIGHTS` syscalls.
 //!
-//! ADR-0042 confines `unsafe` to this module: the rest of the workspace keeps the
+//! `unsafe` is confined to this module: the rest of the workspace keeps the
 //! `unsafe_code` lint. Every wrapper below is a thin, checked syscall shim; policy,
 //! path classification and approval decisions live in safe Rust elsewhere.
 

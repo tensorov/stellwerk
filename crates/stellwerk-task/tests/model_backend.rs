@@ -1,4 +1,4 @@
-//! N2-00g3: The primary backend talks to an OpenAI-compatible service via HTTP.
+//! The primary backend talks to an OpenAI-compatible service via HTTP.
 //!
 //! Here is a real server, but it's local: TLS is checked separately and isn't involved in these tests.
 //! It doesn't participate in `http` Access is only allowed on loopback, and this is also checked.
@@ -24,7 +24,7 @@ const VALUE: &str = "nd-t0ken-for-backend-tests";
 const MODEL: &str = "test-model";
 
 fn backend(url: &str) -> HttpBackend {
-    let token = TokenProxy::new(Token::new("NEURALDEEP_TOKEN", VALUE).expect("Token is set."));
+    let token = TokenProxy::new(Token::new("STELLWERK_MODEL_TOKEN", VALUE).expect("Token is set."));
     HttpBackend::new(url, MODEL, token).expect("Backend is built.")
 }
 

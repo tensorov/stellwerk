@@ -6,7 +6,7 @@
 //! for secret opens. The existing HTTP and CLI approval paths resolve that request,
 //! so the suspended command resumes only after a human decision.
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, OwnedFd};
 use std::os::unix::fs::FileExt;
@@ -242,27 +242,84 @@ fn read_process_path(pid: u32, address: u64) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
-fn path_argument(notif: &Notif) -> io::Result<String> {
-    let nr = notif.data.nr;
+fn open_arguments(notif: &Notif) -> (u64, Option<i32>) {
     #[cfg(target_arch = "x86_64")]
-    let address = if nr == 2 {
-        notif.data.args[0]
-    } else {
-        notif.data.args[1]
-    };
-    #[cfg(target_arch = "aarch64")]
-    let address = notif.data.args[1];
-    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
-    let address = notif.data.args[1];
-    read_process_path(notif.pid, address)
+    if notif.data.nr == 2 {
+        return (notif.data.args[0], None);
+    }
+    (notif.data.args[1], Some(notif.data.args[0] as i32))
 }
 
-fn is_secret_path(path: &str) -> bool {
-    let lower = path.to_ascii_lowercase();
-    let base = Path::new(&lower)
+fn read_link(path: PathBuf) -> io::Result<PathBuf> {
+    let target = fs::read_link(&path)?;
+    if target.is_absolute() {
+        Ok(target)
+    } else {
+        Err(io::Error::other(format!(
+            "{} resolved to a relative path: {}",
+            path.display(),
+            target.display()
+        )))
+    }
+}
+
+fn resolve_canonical(path: &Path) -> io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        Ok(resolved) => Ok(resolved),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {
+            let parent = path.parent().ok_or_else(|| {
+                io::Error::new(err.kind(), format!("{} has no parent", path.display()))
+            })?;
+            let name = path.file_name().ok_or_else(|| {
+                io::Error::new(err.kind(), format!("{} has no file name", path.display()))
+            })?;
+            Ok(fs::canonicalize(parent)?.join(name))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn open_target(notif: &Notif) -> io::Result<PathBuf> {
+    let (address, dirfd) = open_arguments(notif);
+    let raw = read_process_path(notif.pid, address)?;
+    if raw.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "empty open pathname",
+        ));
+    }
+    let raw_path = Path::new(&raw);
+    let joined = if raw_path.is_absolute() {
+        raw_path.to_path_buf()
+    } else {
+        let dirfd = dirfd.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "relative path without a directory fd",
+            )
+        })?;
+        let base = if dirfd == libc::AT_FDCWD {
+            read_link(PathBuf::from(format!("/proc/{}/cwd", notif.pid)))?
+        } else if dirfd >= 0 {
+            read_link(PathBuf::from(format!("/proc/{}/fd/{dirfd}", notif.pid)))?
+        } else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("invalid directory fd {dirfd}"),
+            ));
+        };
+        base.join(raw_path)
+    };
+    resolve_canonical(&joined)
+}
+
+fn is_secret_path(path: &Path) -> bool {
+    let lower = path.to_string_lossy().to_ascii_lowercase();
+    let base = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("");
+        .unwrap_or("")
+        .to_ascii_lowercase();
     base == ".env"
         || base.starts_with(".env.")
         || lower.contains("/.env.")
@@ -308,7 +365,7 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .build()
         .map_err(|e| AskError::Message(format!("supervisor runtime: {e}")))?;
-    let mut allowed = false;
+    let mut approved: Option<PathBuf> = None;
 
     loop {
         if stop.load(Ordering::Acquire) {
@@ -320,7 +377,7 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
         let Some(notif) = sys::recv_notif(raw)? else {
             break;
         };
-        let path = match path_argument(&notif) {
+        let path = match open_target(&notif) {
             Ok(path) => path,
             Err(err) => {
                 let message = format!("cannot inspect open path in pid {}: {err}", notif.pid);
@@ -334,12 +391,25 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
             let _ = sys::send_notif(raw, &NotifResp::continue_syscall(notif.id));
             continue;
         }
-        if allowed {
+        if approved.as_ref() == Some(&path) {
             let _ = sys::send_notif(raw, &NotifResp::continue_syscall(notif.id));
             continue;
         }
+        if let Some(approved_path) = &approved {
+            let message = format!(
+                "approval granted only for `{}`; denied access to `{}`",
+                approved_path.display(),
+                path.display()
+            );
+            let _ = sys::send_notif(raw, &NotifResp::deny_errno(notif.id, EACCES));
+            println!("denied: {message} [{RULE_SECRET_READ}]");
+            let _ = io::stdout().flush();
+            let d = deny(RULE_SECRET_READ, message, false);
+            return Ok(Supervision { denials: vec![d] });
+        }
         println!(
-            "suspended: approval required hash={request_hash} rule={RULE_SECRET_READ} path={path}"
+            "suspended: approval required hash={request_hash} rule={RULE_SECRET_READ} path={}",
+            path.display()
         );
         let _ = io::stdout().flush();
 
@@ -352,7 +422,7 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
                 let _ = sys::send_notif(raw, &NotifResp::deny_errno(notif.id, EACCES));
                 let d = deny(
                     RULE_SECRET_READ,
-                    format!("target exited before approval for `{path}`"),
+                    format!("target exited before approval for `{}`", path.display()),
                     false,
                 );
                 return Ok(Supervision { denials: vec![d] });
@@ -365,14 +435,17 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
             match state {
                 Some(ApprovalState::Allowed) => {
                     let _ = sys::send_notif(raw, &NotifResp::continue_syscall(notif.id));
-                    println!("confirmed: approval allowed for `{path}` [{RULE_SECRET_READ}]");
+                    println!(
+                        "confirmed: approval allowed for `{}` [{RULE_SECRET_READ}]",
+                        path.display()
+                    );
                     let _ = io::stdout().flush();
-                    allowed = true;
+                    approved = Some(path.clone());
                     break;
                 }
                 Some(ApprovalState::Denied) | Some(ApprovalState::TimedOut) => {
                     let _ = sys::send_notif(raw, &NotifResp::deny_errno(notif.id, EACCES));
-                    let message = format!("approval denied for `{path}`");
+                    let message = format!("approval denied for `{}`", path.display());
                     println!("denied: {message} [{RULE_SECRET_READ}]");
                     let _ = io::stdout().flush();
                     let d = deny(RULE_SECRET_READ, message, false);
@@ -389,7 +462,7 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
             }
             if Instant::now() >= deadline {
                 let _ = sys::send_notif(raw, &NotifResp::deny_errno(notif.id, EACCES));
-                let message = format!("approval timed out for `{path}`");
+                let message = format!("approval timed out for `{}`", path.display());
                 println!("denied: {message} [{RULE_SECRET_READ}]");
                 let _ = io::stdout().flush();
                 let d = deny(RULE_SECRET_READ, message, true);
@@ -412,3 +485,54 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
 }
 
 const EACCES: i32 = 13;
+
+#[cfg(test)]
+mod tests {
+    use super::{is_secret_path, resolve_canonical};
+
+    #[test]
+    fn canonical_resolution_follows_symlinks_before_secret_classification() {
+        let root = std::env::temp_dir().join(format!(
+            "stellwerk-seccomp-canonical-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos()
+        ));
+        let secret_dir = root.join("outside");
+        let work = root.join("work");
+        std::fs::create_dir_all(&secret_dir).expect("secret dir");
+        std::fs::create_dir_all(&work).expect("work dir");
+        let secret = secret_dir.join(".env");
+        std::fs::write(&secret, "TOKEN=test\n").expect("secret file");
+        let link = work.join("hidden");
+        std::os::unix::fs::symlink(&secret, &link).expect("symlink");
+
+        let resolved = resolve_canonical(&work.join(".").join("hidden")).expect("canonical path");
+        assert_eq!(resolved, secret);
+        assert!(is_secret_path(&resolved));
+        assert!(!is_secret_path(&link));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn canonical_resolution_handles_nonexistent_secret_paths() {
+        let root = std::env::temp_dir().join(format!(
+            "stellwerk-seccomp-missing-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("clock after epoch")
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&root).expect("dir");
+        let resolved =
+            resolve_canonical(&root.join(".").join(".env.prod")).expect("canonical parent");
+        assert_eq!(resolved, root.join(".env.prod"));
+        assert!(is_secret_path(&resolved));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

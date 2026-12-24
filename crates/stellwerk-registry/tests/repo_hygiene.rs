@@ -300,7 +300,8 @@ fn no_internal_artifact_classes_are_tracked() {
 #[test]
 fn no_local_home_paths_outside_plans() {
     let root = repo_root();
-    let needle = format!("/home/{}", "izyabretatel");
+    let user = std::env::var("USER").unwrap_or_else(|_| "local-user".to_string());
+    let needle = format!("/home/{user}");
     let offenders: Vec<String> = tracked(&root)
         .into_iter()
         .filter(|p| !is_plan(p))

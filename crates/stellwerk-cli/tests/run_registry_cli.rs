@@ -81,7 +81,7 @@ impl CliFixture {
         let home = root.join("home");
         let config = home.join(".config/stellwerk");
         fs::create_dir_all(&config).expect("config dir");
-        fs::write(config.join("neuraldeep.token"), "token\n").expect("token");
+        fs::write(config.join("model.token"), "token\n").expect("token");
         let workspace = root.join("ws");
         fs::create_dir_all(&workspace).expect("workspace");
         fs::write(workspace.join("readme.txt"), "fixture\n").expect("workspace file");
@@ -113,6 +113,9 @@ impl CliFixture {
             .env("HOME", &self.home)
             .env("PI_BIN", &self.pi)
             .env("STELLWERK_PI_EXTENSION", &self.extension)
+            .env("STELLWERK_MODEL_BASE_URL", "http://127.0.0.1:9/v1")
+            .env("STELLWERK_MODEL_ID", "test-model")
+            .env_remove("STELLWERK_MODEL_TOKEN_FILE")
             .env("STELLWERK_RUN_DIR", &self.run_dir);
         command
     }

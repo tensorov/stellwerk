@@ -82,10 +82,47 @@ printf '%s\n' "$VERSION" > "$PKG_ROOT/VERSION"
 
 ARCHIVE="$OUT_DIR/$NAME.tar.gz"
 MANIFEST="$ARCHIVE.sha256"
-(
-    cd "$OUT_DIR"
-    tar --sort=name --mtime='UTC 2020-01-01' --owner=0 --group=0 --numeric-owner \
-        -cf - "$NAME" | gzip -n > "$NAME.tar.gz"
-    sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256"
-)
+python3 - "$OUT_DIR" "$NAME" <<'PY'
+import gzip
+import hashlib
+import os
+import sys
+import tarfile
+
+out_dir, name = sys.argv[1], sys.argv[2]
+root = os.path.join(out_dir, name)
+archive = os.path.join(out_dir, name + ".tar.gz")
+manifest = archive + ".sha256"
+
+paths = [name]
+for dirpath, dirnames, filenames in os.walk(root):
+    dirnames.sort()
+    filenames.sort()
+    for entry in dirnames + filenames:
+        paths.append(os.path.join(os.path.relpath(dirpath, out_dir), entry))
+
+with open(archive, "wb") as raw:
+    with gzip.GzipFile(filename="", mode="wb", fileobj=raw, mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+            for rel in sorted(paths):
+                path = os.path.join(out_dir, rel)
+                info = tf.gettarinfo(path, arcname=rel)
+                info.uid = 0
+                info.gid = 0
+                info.uname = ""
+                info.gname = ""
+                info.mtime = 0
+                if info.isdir():
+                    info.mode = 0o755
+                elif info.isfile():
+                    info.mode = 0o755 if os.access(path, os.X_OK) else 0o644
+                    with open(path, "rb") as src:
+                        tf.addfile(info, src)
+                else:
+                    raise SystemExit(f"unsupported package entry: {rel}")
+
+digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
+with open(manifest, "w", encoding="utf-8") as dst:
+    dst.write(f"{digest}  {name}.tar.gz\n")
+PY
 printf 'archive=%s\nmanifest=%s\n' "$ARCHIVE" "$MANIFEST"

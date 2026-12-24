@@ -62,7 +62,7 @@ impl Fixture {
         }
         let extension = root.join("stellwerk_transport.ts");
         fs::write(&extension, "// fixture extension\n").expect("extension");
-        let token = stellwerk_config.join("neuraldeep.token");
+        let token = stellwerk_config.join("model.token");
         fs::write(&token, "demo-token\n").expect("token");
         set_mode(&token, 0o600);
         Self {
@@ -96,6 +96,9 @@ impl Fixture {
             .env("XDG_CONFIG_HOME", &self.config)
             .env("PI_BIN", self.bin.join("pi"))
             .env("STELLWERK_PI_EXTENSION", &self.extension)
+            .env("STELLWERK_MODEL_BASE_URL", "https://model.example/v1")
+            .env("STELLWERK_MODEL_ID", "test-model")
+            .env_remove("STELLWERK_MODEL_TOKEN_FILE")
             .env_remove("STELLWERK_POLICY");
         command
     }
@@ -267,6 +270,8 @@ fn empty_environment_reports_needs_model_and_missing_tools_without_failing() {
         .command()
         .env_remove("PI_BIN")
         .env_remove("STELLWERK_PI_EXTENSION")
+        .env_remove("STELLWERK_MODEL_BASE_URL")
+        .env_remove("STELLWERK_MODEL_ID")
         .output()
         .expect("run doctor");
     assert!(
@@ -293,7 +298,7 @@ fn empty_environment_reports_needs_model_and_missing_tools_without_failing() {
         "stellwerk doctor --fix",
         "PI_BIN=",
         "STELLWERK_PI_EXTENSION=/absolute/path/to/stellwerk_transport.ts",
-        "neuraldeep.token",
+        "model.token",
         "hint:",
     ] {
         assert!(text.contains(expected), "missing `{expected}` in:\n{text}");
@@ -383,7 +388,7 @@ fn secret_environment_values_never_appear_in_output() {
     let out = fixture
         .command()
         .env("STELLWERK_API_KEY", secret)
-        .env("NEURALDEEP_TOKEN", secret)
+        .env("STELLWERK_MODEL_TOKEN", secret)
         .env("PI_API_KEY", secret)
         .output()
         .expect("run doctor");

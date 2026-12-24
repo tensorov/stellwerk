@@ -1,4 +1,4 @@
-//! N2-00h1: `HostModel` - address, token, and socket in one place.
+//! `HostModel` - address, token, and socket in one place.
 //!
 //! Tests have two properties that exist for the entry point: missing
 //! configuration is a separate state, not a default, and the token does not leave the proxy - neither in
@@ -15,7 +15,7 @@ use stellwerk_cli::host_model::{HostModel, HostModelError, ModelConfig};
 use stellwerk_task::m5::model_transport::Served;
 use stellwerk_task::m5::secrets::SecretError;
 
-const TOKEN_VALUE: &str = "sk-neuraldeep-canary-0001";
+const TOKEN_VALUE: &str = "sk-test-canary-0001";
 
 /// Test catalog: name includes pid and tag to avoid splitting sockets and tokens.
 fn scratch(tag: &str) -> PathBuf {
@@ -32,7 +32,7 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn write_token(dir: &Path) -> PathBuf {
-    let path = dir.join("neuraldeep.token");
+    let path = dir.join("model.token");
     std::fs::write(&path, format!("{TOKEN_VALUE}\n")).expect("token file");
     path
 }
@@ -119,12 +119,12 @@ fn accept_within(listener: &TcpListener) -> NetStream {
 #[test]
 fn a_missing_setting_is_an_explicit_unconfigured_state_not_a_default() {
     let dir = scratch("unconfigured");
-    let model = ModelConfig::with_token_path("https://api.neuraldeep.ru/v1", "", write_token(&dir));
+    let model = ModelConfig::with_token_path("https://model.example/v1", "", write_token(&dir));
     match model {
         Err(HostModelError::Unconfigured { field }) => assert_eq!(field, "model_id"),
         other => panic!("Expected refusal based on model_id, received. {other:?}"),
     }
-    let blank = ModelConfig::with_token_path("", "qwen3.6-unlim-xl-noreason", write_token(&dir));
+    let blank = ModelConfig::with_token_path("", "test-model", write_token(&dir));
     match blank {
         Err(HostModelError::Unconfigured { field }) => assert_eq!(field, "base_url"),
         other => panic!("Expected refusal based on base_url, received. {other:?}"),
@@ -136,12 +136,8 @@ fn a_missing_setting_is_an_explicit_unconfigured_state_not_a_default() {
 fn a_token_file_inside_a_visible_root_is_refused() {
     let dir = scratch("inside");
     let token = write_token(&dir);
-    let config = ModelConfig::with_token_path(
-        "https://api.neuraldeep.ru/v1",
-        "qwen3.6-unlim-xl-noreason",
-        token,
-    )
-    .expect("Configuration is complete.");
+    let config = ModelConfig::with_token_path("https://model.example/v1", "test-model", token)
+        .expect("Configuration is complete.");
     let refused = HostModel::prepare(config, &dir, std::slice::from_ref(&dir))
         .expect_err("Token root sandbox — refusal.");
     assert!(
@@ -160,12 +156,8 @@ fn a_token_file_inside_a_visible_root_is_refused() {
 fn the_debug_of_a_prepared_model_carries_no_token() {
     let dir = scratch("debug");
     let token = write_token(&dir);
-    let config = ModelConfig::with_token_path(
-        "https://api.neuraldeep.ru/v1",
-        "qwen3.6-unlim-xl-noreason",
-        token,
-    )
-    .expect("Configuration is complete.");
+    let config = ModelConfig::with_token_path("https://model.example/v1", "test-model", token)
+        .expect("Configuration is complete.");
     let model = HostModel::prepare(config, &dir, &[]).expect("Model compiled.");
     let printed = format!("{model:?}");
     assert!(!printed.contains(TOKEN_VALUE), "Token in Debug: {printed}");
@@ -177,12 +169,8 @@ fn the_debug_of_a_prepared_model_carries_no_token() {
 fn the_socket_lives_in_the_scratch_directory_and_disappears_on_drop() {
     let dir = scratch("socket");
     let token = write_token(&dir);
-    let config = ModelConfig::with_token_path(
-        "https://api.neuraldeep.ru/v1",
-        "qwen3.6-unlim-xl-noreason",
-        token,
-    )
-    .expect("Configuration is complete.");
+    let config = ModelConfig::with_token_path("https://model.example/v1", "test-model", token)
+        .expect("Configuration is complete.");
     let model = HostModel::prepare(config, &dir, &[]).expect("Model compiled.");
     let socket = model.socket().to_path_buf();
     assert_eq!(socket, dir.join("model.sock"));
@@ -198,7 +186,7 @@ fn one_turn_goes_through_the_proxy_and_the_proxy_adds_done() {
     let dir = scratch("turn");
     let token = write_token(&dir);
     let (base, worker) = serve_json(r#"{"choices":[{"message":{"content":"plan ready"}}]}"#);
-    let config = ModelConfig::with_token_path(&base, "qwen3.6-unlim-xl-noreason", token)
+    let config = ModelConfig::with_token_path(&base, "test-model", token)
         .expect("Configuration is complete.");
     let model = HostModel::prepare(config, &dir, &[]).expect("Model compiled.");
 
@@ -218,7 +206,7 @@ fn one_turn_goes_through_the_proxy_and_the_proxy_adds_done() {
     );
     assert!(request.contains("authorization: Bearer "), "{request}");
     assert!(
-        request.contains(r#""model":"qwen3.6-unlim-xl-noreason""#),
+        request.contains(r#""model":"test-model""#),
         "in the body, the id of the model: {request}"
     );
     assert_eq!(frames[0]["kind"], "text");

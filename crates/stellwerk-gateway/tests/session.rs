@@ -75,7 +75,7 @@ fn session() -> Session {
         caller: PolicyLevel::L5Owner,
         budget_tokens: 43_000,
         token_calibration: Some(TokenCalibration {
-            provider: "neuraldeep".into(),
+            provider: "host".into(),
             model_id: "m".into(),
             tokens_per_byte: 1.0,
             measured_at: "2026-09-29T00:00:00Z".into(),
@@ -99,7 +99,7 @@ fn request() -> CallRequest {
         data: DataClass::Public,
         model: ModelBinding {
             id: "b".into(),
-            provider: "neuraldeep".into(),
+            provider: "host".into(),
             model_id: "m".into(),
             data_class: DataClass::Public,
             retention: RetentionClass::FirstParty,

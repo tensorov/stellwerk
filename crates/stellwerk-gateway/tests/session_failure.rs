@@ -114,7 +114,7 @@ fn request(risk: RiskClass) -> CallRequest {
         data: DataClass::Public,
         model: ModelBinding {
             id: "b".into(),
-            provider: "neuraldeep".into(),
+            provider: "host".into(),
             model_id: "m".into(),
             data_class: DataClass::Public,
             retention: RetentionClass::FirstParty,
@@ -245,7 +245,7 @@ fn a_failed_tool_carries_its_receipt_inside_the_error() {
 /// overstates, so it undercuts any real calibration.
 fn calibration(tokens_per_byte: f64) -> TokenCalibration {
     TokenCalibration {
-        provider: "neuraldeep".into(),
+        provider: "host".into(),
         model_id: "m".into(),
         tokens_per_byte,
         measured_at: "2026-09-29T00:00:00Z".into(),

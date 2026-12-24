@@ -9,7 +9,7 @@ use stellwerk_core::contract::{DataClass, ModelBinding, RetentionClass};
 fn binding(id: &str, data_class: DataClass, retention: RetentionClass) -> ModelBinding {
     ModelBinding {
         id: id.to_owned(),
-        provider: "neuraldeep".to_owned(),
+        provider: "host".to_owned(),
         model_id: id.to_owned(),
         data_class,
         retention,

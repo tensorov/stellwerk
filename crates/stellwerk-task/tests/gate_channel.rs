@@ -60,8 +60,8 @@ impl GatePolicy for Scripted {
 fn binding() -> ModelBinding {
     ModelBinding {
         id: "b1".to_owned(),
-        provider: "neuraldeep".to_owned(),
-        model_id: "qwen3.6-unlim-xl-noreason".to_owned(),
+        provider: "host".to_owned(),
+        model_id: "test-model".to_owned(),
         data_class: DataClass::Public,
         retention: RetentionClass::FirstParty,
         context_window: 138_336,

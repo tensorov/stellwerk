@@ -74,7 +74,7 @@ impl RiskRegistry for R3Registry {
 fn binding() -> ModelBinding {
     ModelBinding {
         id: "b-s01".into(),
-        provider: "neuraldeep".into(),
+        provider: "host".into(),
         model_id: "m-s01".into(),
         data_class: DataClass::Public,
         retention: RetentionClass::FirstParty,

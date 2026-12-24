@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use stellwerk_cli::build_runner::BuildOutcome;
 use stellwerk_cli::plan::{
     build_backend_at, build_prompt, build_request, build_status, load_session, parse_reply,
-    render_plan, resolve_mode, save_session, session_path, BuildRefusal, PlanDraft, PlanSession,
-    PlannerMode, Reply, Stage, Turn, View, PLANNER_CONFIG_JSON, PLANNER_MODEL,
+    planner_config_json, render_plan, resolve_mode, save_session, session_path, BuildRefusal,
+    PlanDraft, PlanSession, PlannerMode, Reply, Stage, Turn, View,
 };
 use stellwerk_task::runner::CallVerdict;
 
@@ -235,7 +235,7 @@ fn render_shows_goal_input_before_anything_else() {
     );
     assert!(
         !text.contains("unavailable"),
-        "After N2-00h3d \"unavailable\" — not true: {text}"
+        "the Build hint must not claim unavailability: {text}"
     );
 }
 
@@ -296,7 +296,8 @@ fn planner_config_grants_no_mutating_execution_or_network_tool() {
     // Strict structure check, not a search for substrings: any tool except
     // scoped `read` Must be exactly `false`Therefore, the new included tool
     // will not slip through silently.
-    let config: serde_json::Value = serde_json::from_str(PLANNER_CONFIG_JSON).unwrap();
+    let config: serde_json::Value =
+        serde_json::from_str(&planner_config_json("example/planner").unwrap()).unwrap();
     let tools = config
         .pointer("/agent/stellwerk-planner/tools")
         .and_then(serde_json::Value::as_object)
@@ -320,8 +321,8 @@ fn planner_config_grants_no_mutating_execution_or_network_tool() {
         config
             .pointer("/agent/stellwerk-planner/model")
             .and_then(serde_json::Value::as_str),
-        Some(PLANNER_MODEL),
-        "the pin planner model is explicitly defined"
+        Some("example/planner"),
+        "the planner model is explicitly defined"
     );
 }
 
@@ -483,7 +484,7 @@ fn flatten(lines: &[ratatui::text::Line<'static>]) -> String {
         .join("\n")
 }
 
-/// N2-00h2b: The missing entry is filled with the current mode and remains in the file.
+/// The missing entry is filled with the current mode and remains in the file.
 #[test]
 fn the_session_records_the_planner_mode() {
     let (mode, record) = resolve_mode(None, PlannerMode::Host).expect("The permission is allowed:");
@@ -566,7 +567,7 @@ fn render_names_the_mode_and_calls_opencode_external() {
     assert!(text.contains("not recorded"), "No record — as said: {text}");
 }
 
-/// N2-00h3a: the plan without approval is not executed — and the reason is named as a version, not "no".
+/// the plan without approval is not executed — and the reason is named as a version, not "no".
 #[test]
 fn build_requires_an_approved_plan() {
     let empty = PlanSession::new("/repo", "abc");
@@ -687,12 +688,14 @@ fn an_approved_host_plan_becomes_a_request() {
 /// The run does not start, and the reason is precisely the file that is missing.
 #[test]
 fn the_build_names_the_missing_token() {
-    let missing = tmp("token").join("neuraldeep.token");
+    std::env::set_var("STELLWERK_MODEL_BASE_URL", "https://model.example/v1");
+    std::env::set_var("STELLWERK_MODEL_ID", "test-model");
+    let missing = tmp("token").join("model.token");
     let why = match build_backend_at(&missing) {
         Ok(_) => panic!("Tokens are missing, but the backend is ready:"),
         Err(why) => why,
     };
-    assert!(why.contains("neuraldeep.token"), "{why}");
+    assert!(why.contains("model.token"), "{why}");
     assert!(why.contains(&missing.display().to_string()), "{why}");
 }
 

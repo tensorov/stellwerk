@@ -290,7 +290,7 @@ impl Worker for CountingWorker {
 fn public_binding() -> ModelBinding {
     ModelBinding {
         id: "b".into(),
-        provider: "neuraldeep".into(),
+        provider: "host".into(),
         model_id: "m".into(),
         data_class: DataClass::Public,
         retention: RetentionClass::FirstParty,

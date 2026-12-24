@@ -1,4 +1,4 @@
-//! N2-00g3a: The server is real, but local: TLS is not involved in these tests, but the test is verified.
+//! The server is real, but local: TLS is not involved in these tests, but the test is verified.
 //!
 //! The server is real, but local: TLS is not involved in these tests, but the test is verified.
 //! Rule to be open HTTP outside loopback is rejected until connection.

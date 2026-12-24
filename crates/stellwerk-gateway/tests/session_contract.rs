@@ -43,7 +43,7 @@ fn request() -> CallRequest {
         data: DataClass::Public,
         model: ModelBinding {
             id: "b".into(),
-            provider: "neuraldeep".into(),
+            provider: "host".into(),
             model_id: "m".into(),
             data_class: DataClass::Public,
             retention: RetentionClass::FirstParty,

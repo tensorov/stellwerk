@@ -1,4 +1,4 @@
-//! N2-00h2a: The planner's step over our transport.
+//! The planner's step over our transport.
 //!
 //! The TUI checks exactly what it sees: the plan text, service rejection, and emptiness where the plan is supposed to be —
 //! and two consecutive questions on the same terminal work (the TUI's repeated answer button).
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use stellwerk_cli::host_model::ModelConfig;
 use stellwerk_cli::planner_host::{PlannerError, PlannerHost};
 
-const TOKEN_VALUE: &str = "sk-neuraldeep-canary-0001";
+const TOKEN_VALUE: &str = "sk-test-canary-0001";
 
 fn scratch(tag: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -23,7 +23,7 @@ fn scratch(tag: &str) -> PathBuf {
         std::process::id()
     ));
     std::fs::create_dir_all(&dir).expect("test directory");
-    std::fs::write(dir.join("neuraldeep.token"), format!("{TOKEN_VALUE}\n")).expect("token file");
+    std::fs::write(dir.join("model.token"), format!("{TOKEN_VALUE}\n")).expect("token file");
     dir
 }
 
@@ -57,8 +57,8 @@ fn planner(
     let dir = scratch(tag);
     let config = ModelConfig::with_token_path(
         &format!("http://127.0.0.1:{port}/v1"),
-        "qwen3.6-unlim-xl-noreason",
-        dir.join("neuraldeep.token"),
+        "test-model",
+        dir.join("model.token"),
     )
     .expect("Configuration is complete.");
     let model = PlannerHost::prepare(config, &dir, &[]).expect("The scheduler is assembled.");
@@ -186,8 +186,8 @@ fn a_missing_socket_is_a_channel_error() {
     let dir = scratch("nosock");
     let config = ModelConfig::with_token_path(
         "http://127.0.0.1:1/v1",
-        "qwen3.6-unlim-xl-noreason",
-        dir.join("neuraldeep.token"),
+        "test-model",
+        dir.join("model.token"),
     )
     .expect("Configuration is complete.");
     let model = PlannerHost::prepare(config, &dir, &[]).expect("The scheduler is assembled.");

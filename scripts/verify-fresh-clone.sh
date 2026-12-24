@@ -54,15 +54,10 @@ missing=()
 
 if ! command -v rustup >/dev/null 2>&1; then
     missing+=("rustup")
-elif ! toolchains="$(rustup toolchain list 2>/dev/null)" || [[ "$toolchains" != *nightly-2026-10-01* ]]; then
-    missing+=("nightly-2026-10-01")
 fi
 
 command -v python3 >/dev/null 2>&1 || missing+=("python3")
 command -v bwrap >/dev/null 2>&1 || missing+=("bwrap")
-[ -n "${PI_BIN-}" ] || missing+=("PI_BIN")
-[ -n "${STELLWERK_PI_EXTENSION-}" ] || missing+=("STELLWERK_PI_EXTENSION")
-[ -n "${NEURALDEEP_TOKEN-}" ] || missing+=("NEURALDEEP_TOKEN")
 
 if [ "${#missing[@]}" -gt 0 ]; then
     missing_list="$(IFS=,; printf '%s' "${missing[*]}")"

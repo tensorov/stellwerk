@@ -10,8 +10,6 @@ use std::path::{Path, PathBuf};
 use stellwerk_task::receipt::{ReceiptSigningKey, SigningError};
 use stellwerk_task::runner::PolicyManifest;
 
-use crate::plan::{HOST_BASE_URL, HOST_MODEL_ID};
-
 const DEFAULT_POLICY: &str = include_str!("../../../policy.toml");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +95,9 @@ struct Env {
     pi_bin: Option<OsString>,
     extension: Option<OsString>,
     policy: Option<OsString>,
+    base_url: Option<OsString>,
+    model_id: Option<OsString>,
+    token_file: Option<OsString>,
 }
 
 impl Env {
@@ -109,6 +110,9 @@ impl Env {
             pi_bin: get("PI_BIN"),
             extension: get("STELLWERK_PI_EXTENSION"),
             policy: get("STELLWERK_POLICY"),
+            base_url: get("STELLWERK_MODEL_BASE_URL"),
+            model_id: get("STELLWERK_MODEL_ID"),
+            token_file: get("STELLWERK_MODEL_TOKEN_FILE"),
         }
     }
 }
@@ -146,7 +150,11 @@ fn resolve_paths(policy: Option<&Path>, env: &Env) -> Paths {
         policy: policy_path,
         signing_key: key_dir.join("receipt.key"),
         public_key: key_dir.join("receipt.pub"),
-        token: config_root(env).map(|root| root.join("stellwerk").join("neuraldeep.token")),
+        token: env
+            .token_file
+            .as_ref()
+            .map(PathBuf::from)
+            .or_else(|| config_root(env).map(|root| root.join("stellwerk").join("model.token"))),
     }
 }
 
@@ -262,21 +270,17 @@ pub(crate) fn diagnose(policy: Option<&Path>) -> DoctorReport {
     let pi = check_pi(env.pi_bin.as_deref(), env.home.as_deref());
     let extension = check_extension(env.extension.as_deref());
     let policy_check = check_policy(&paths.policy);
-    let endpoint = check_endpoint();
+    let endpoint = check_endpoint(&env);
     let keys = check_keys(&paths.signing_key);
     let token = check_token(paths.token.as_deref());
 
-    let model_missing: Vec<&str> = [&pi, &extension, &token]
+    let model_missing: Vec<&str> = [&pi, &extension, &token, &endpoint]
         .into_iter()
         .filter(|check| check.state != CheckState::Ok)
         .map(|check| check.name)
         .collect();
     let model = if model_missing.is_empty() {
-        check(
-            "model",
-            CheckState::Ok,
-            format!("{HOST_BASE_URL} model={HOST_MODEL_ID}"),
-        )
+        check("model", CheckState::Ok, endpoint.detail.clone())
     } else {
         check(
             "model",
@@ -527,17 +531,46 @@ fn check_policy(path: &Path) -> Check {
     check("policy", state, detail)
 }
 
-fn check_endpoint() -> Check {
-    let state = if HOST_BASE_URL.starts_with("http://") || HOST_BASE_URL.starts_with("https://") {
-        CheckState::Ok
-    } else {
-        CheckState::Unsupported
-    };
-    check(
-        "endpoint",
-        state,
-        format!("{HOST_BASE_URL} model={HOST_MODEL_ID}"),
-    )
+fn check_endpoint(env: &Env) -> Check {
+    let base_url = env.base_url.as_deref().and_then(|value| value.to_str());
+    let model_id = env.model_id.as_deref().and_then(|value| value.to_str());
+    match (base_url, model_id) {
+        (Some(""), _) | (_, Some("")) => check(
+            "endpoint",
+            CheckState::Unsupported,
+            "empty model setting; set `STELLWERK_MODEL_BASE_URL` and `STELLWERK_MODEL_ID`"
+                .to_string(),
+        ),
+        (Some(base_url), Some(model_id))
+            if base_url.starts_with("http://") || base_url.starts_with("https://") =>
+        {
+            check(
+                "endpoint",
+                CheckState::Ok,
+                format!("{base_url} model={model_id}"),
+            )
+        }
+        (Some(_), Some(_)) => check(
+            "endpoint",
+            CheckState::Unsupported,
+            "model base URL must start with http:// or https://".to_string(),
+        ),
+        (None, None) => check(
+            "endpoint",
+            CheckState::NeedsModel,
+            "set `STELLWERK_MODEL_BASE_URL` and `STELLWERK_MODEL_ID`".to_string(),
+        ),
+        (None, Some(_)) => check(
+            "endpoint",
+            CheckState::NeedsModel,
+            "set `STELLWERK_MODEL_BASE_URL`".to_string(),
+        ),
+        (Some(_), None) => check(
+            "endpoint",
+            CheckState::NeedsModel,
+            "set `STELLWERK_MODEL_ID`".to_string(),
+        ),
+    }
 }
 
 fn check_keys(path: &Path) -> Check {

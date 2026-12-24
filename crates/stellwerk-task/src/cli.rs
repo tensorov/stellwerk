@@ -86,7 +86,7 @@ pub enum ApproveCommands {
 
 /// Subcommand arguments `tui`: one positional path to the task-file.
 ///
-/// The command format is declared here, in the task CLI-module (TUI-02): the binary itself
+/// The command format is declared here, in the task CLI module: the binary itself
 /// `stellewerk` inserts it as its own `Commands`, and renders it
 /// `crates/stellwerk-cli/src/tui.rs`One argument — therefore `Args`, not
 /// separate `Subcommand`-enum: subcommand without nested subcommands.

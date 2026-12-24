@@ -64,7 +64,7 @@ fn spec() -> TaskSpec {
 fn binding() -> ModelBinding {
     ModelBinding {
         id: "n1-04".to_owned(),
-        provider: "neuraldeep".to_owned(),
+        provider: "host".to_owned(),
         model_id: "m".to_owned(),
         data_class: DataClass::Public,
         retention: RetentionClass::FirstParty,

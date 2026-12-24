@@ -445,7 +445,7 @@ pub enum RetentionClass {
 pub struct ModelBinding {
     /// Binding identifier.
     pub id: String,
-    /// Provider (`neuraldeep`, `anthropic`, …).
+    /// Provider identifier (for example, a model vendor name).
     pub provider: String,
     /// Provider model identifier.
     pub model_id: String,

@@ -22,9 +22,9 @@ def write_packet(root: Path, name: str, content: str) -> Path:
     return path
 
 
-N2_PACKET = """---
-id: N2/00j1
-milestone: N2
+FRONT_MATTER_PACKET = """---
+id: M1/01
+milestone: M1
 title: Build lifecycle
 depends_on: []
 allowed_changes:
@@ -32,7 +32,7 @@ allowed_changes:
   - crates/stellwerk-cli/tests/build_runner.rs
 ---
 
-# N2/00j1
+# M1/01
 
 ## Why
 
@@ -44,7 +44,7 @@ Build lifecycle test.
 ```
 """
 
-N1_PACKET = """# N1-01 — vertical slice
+LEGACY_PACKET = """# M1-01 — vertical slice
 
 **label:** — · **mutation_gate:** no
 **depends_on:** []
@@ -63,10 +63,10 @@ exit 0
 ```
 """
 
-TUI_PACKET = """# TUI-01 — dependency contract
+CONTRACT_PACKET = """# M1-01 — dependency contract
 
 **label:** contract-change · **mutation_gate:** no
-**depends_on:** [TUI-00] · **ADR:** required
+**depends_on:** [M1-00] · **ADR:** required
 
 ## files_allowed
 
@@ -76,10 +76,10 @@ TUI_PACKET = """# TUI-01 — dependency contract
 - `crates/stellwerk-cli/tests/tui.rs`
 """
 
-N2_00B_PACKET = """# N2-00b — authorization before effect
+MUTATION_PACKET = """# M1-02 — authorization before effect
 
 **label:** — · **mutation_gate:** yes
-**depends_on:** [N1-09]
+**depends_on:** [M1-01]
 
 ## files_allowed
 
@@ -88,10 +88,10 @@ N2_00B_PACKET = """# N2-00b — authorization before effect
 """
 
 
-class TestPlanLintN2Formats(unittest.TestCase):
-    def test_parse_n2_packet_00j1(self) -> None:
+class TestPlanLintFrontMatterFormats(unittest.TestCase):
+    def test_parse_front_matter_packet(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-00j1.md", N2_PACKET)
+            path = write_packet(Path(tmp), "packet-00j1.md", FRONT_MATTER_PACKET)
             parsed = plan_lint.parse(str(path))
         self.assertIsNotNone(parsed)
         self.assertEqual(parsed.get("depends_on"), "[]")
@@ -103,10 +103,10 @@ class TestPlanLintN2Formats(unittest.TestCase):
         self.assertIn("16 passed", parsed.get("acceptance", ""))
 
 
-class TestPlanLintN1TuiFormats(unittest.TestCase):
+class TestPlanLintBoldFormats(unittest.TestCase):
     def test_parse_n1_packet_01(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-01.md", N1_PACKET)
+            path = write_packet(Path(tmp), "packet-01.md", LEGACY_PACKET)
             parsed = plan_lint.parse(str(path))
         self.assertIsNotNone(parsed)
         files = plan_lint.split_list(parsed.get("files_allowed", ""))
@@ -117,36 +117,36 @@ class TestPlanLintN1TuiFormats(unittest.TestCase):
 
     def test_parse_tui_packet_01(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-01.md", TUI_PACKET)
+            path = write_packet(Path(tmp), "packet-01.md", CONTRACT_PACKET)
             parsed = plan_lint.parse(str(path))
         self.assertIsNotNone(parsed)
         files = plan_lint.split_list(parsed.get("files_allowed", ""))
         self.assertEqual(len(files), 4)
         self.assertIn("Cargo.lock", files)
         deps = plan_lint.split_list(parsed.get("depends_on", ""))
-        self.assertIn("TUI-00", deps)
+        self.assertIn("M1-00", deps)
         self.assertFalse(plan_lint.is_red(parsed))
 
-    def test_parse_n2_packet_00b(self) -> None:
+    def test_parse_mutation_packet(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-00b.md", N2_00B_PACKET)
+            path = write_packet(Path(tmp), "packet-00b.md", MUTATION_PACKET)
             parsed = plan_lint.parse(str(path))
         self.assertIsNotNone(parsed)
         files = plan_lint.split_list(parsed.get("files_allowed", ""))
         self.assertEqual(len(files), 2)
         self.assertIn("crates/stellwerk-task/src/runner.rs", files)
 
-    def test_c9_cross_milestone_n2_h1(self) -> None:
+    def test_c9_cross_milestone_m1_h1(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            n2 = root / ".sisyphus" / "plans" / "N2"
+            first = root / ".sisyphus" / "plans" / "M1"
             h1 = root / ".sisyphus" / "plans" / "H1"
-            n2.mkdir(parents=True)
+            first.mkdir(parents=True)
             h1.mkdir(parents=True)
-            (n2 / "packet-00j7.md").write_text(
+            (first / "packet-01.md").write_text(
                 "---\n"
-                "id: N2/00j7\n"
-                "milestone: N2\n"
+                "id: M1/01\n"
+                "milestone: M1\n"
                 "title: t\n"
                 "depends_on: []\n"
                 "allowed_changes:\n"
@@ -178,7 +178,7 @@ class TestPlanLintN1TuiFormats(unittest.TestCase):
                 "plan_id: H1/01\n"
                 "goal: t\n"
                 "files_allowed: [crates/x/src/tool.py]\n"
-                "depends_on: [N2/00j7]\n"
+                "depends_on: [M1/01]\n"
                 "acceptance: exit 0\n",
                 encoding="utf-8",
             )

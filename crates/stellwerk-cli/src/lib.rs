@@ -47,7 +47,6 @@ use stellwerk_task::taskfile::TaskFile;
 
 use crate::build_runner::{copy_workspace, serve_gate_until_stopped_logged, wake};
 use crate::host_model::{HostModel, ModelConfig};
-use crate::plan::{HOST_BASE_URL, HOST_MODEL_ID};
 use crate::run_registry::{RunId, RunPaths, RunRegistry, RunState};
 
 /// Registry of CLI-progones. Engine — Pi by profile `pi`;
@@ -590,12 +589,8 @@ pub struct RunBackendOptions {
 
 impl RunBackendOptions {
     fn model_config(&self) -> Result<ModelConfig, String> {
-        let base_url = self.base_url.as_deref().unwrap_or(HOST_BASE_URL);
-        let config = match &self.token_file {
-            Some(path) => ModelConfig::with_token_path(base_url, HOST_MODEL_ID, path),
-            None => ModelConfig::from_env(base_url, HOST_MODEL_ID),
-        };
-        config.map_err(|e| e.to_string())
+        ModelConfig::from_options(self.base_url.as_deref(), None, self.token_file.as_deref())
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -656,10 +651,10 @@ pub fn run_demo() -> Result<(RunResult, stellwerk_task::receipt::VerifyReport), 
         "// Fixture Pi ignores the transport; this file only satisfies the argv binding.\n",
     )
     .map_err(|e| format!("write demo extension: {e}"))?;
-    let token = root.join("neuraldeep.token");
+    let token = root.join("model.token");
     std::fs::write(&token, "demo-token\n").map_err(|e| format!("write demo token: {e}"))?;
 
-    let config = ModelConfig::with_token_path("http://127.0.0.1:9/v1", HOST_MODEL_ID, &token)
+    let config = ModelConfig::with_token_path("http://127.0.0.1:9/v1", "test-model", &token)
         .map_err(|e| e.to_string())?;
     let result = run_task_with_session(
         &task_path,

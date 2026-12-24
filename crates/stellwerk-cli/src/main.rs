@@ -180,7 +180,7 @@ enum Commands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<std::ffi::OsString>,
     },
-    /// Open the terminal UI for a task file (TUI-02)
+    /// Open the terminal UI for a task file
     Tui(TuiArgs),
     /// Plan a change in a repository: goal -> model dialogue -> explicit approval
     Plan {

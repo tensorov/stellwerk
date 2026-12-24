@@ -23,7 +23,7 @@ fn request(risk: ToolRisk, caller: PolicyLevel) -> CallRequest {
         data: DataClass::Public,
         model: ModelBinding {
             id: "b".to_string(),
-            provider: "neuraldeep".to_string(),
+            provider: "host".to_string(),
             model_id: "m".to_string(),
             data_class: DataClass::Public,
             retention: RetentionClass::FirstParty,

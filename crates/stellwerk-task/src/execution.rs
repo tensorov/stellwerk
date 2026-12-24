@@ -90,9 +90,9 @@ impl EngineRegistry {
     }
 }
 
-/// Profiles allowed in this build. `pi` — the only allowed profile (run —
-/// N2-00). The second live profile would make the claim «was executed exactly
-/// authorized engine» undemonstrable: the run would stop naming exactly one engine. The list is defined
+/// Profiles allowed in this build. `pi` is the only allowed execution profile.
+/// A second live profile would make the claim "executed by the authorized engine"
+/// undemonstrable: the run would stop naming exactly one engine. The list is defined
 /// here, in the code, and lives here as data, not as a branch in `resolve`.
 pub const ALLOWED_PROFILES: &[EngineProfile] = &[EngineProfile::new("pi", &[])];
 

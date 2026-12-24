@@ -71,12 +71,16 @@ history:
 
 scripts:
     for f in scripts/tests/*.sh; do bash "$f"; done
+    for f in scripts/tests/*.py; do python3 "$f"; done
+
+worker-tests:
+    bash scripts/worker/tests/run.sh
 
 public-tree:
-    cargo test -p stellwerk-registry --test repo_hygiene
+    cargo test --locked -p stellwerk-registry --test repo_hygiene
 
 # Main entry point. Only strict gate; RED report is called separately.
-check: check-gate check-risk-tables history scripts public-tree
+check: check-gate check-risk-tables history scripts worker-tests public-tree
 
 # Full run of everything, including falling sets. Falling - for manual debugging.
 test-all:

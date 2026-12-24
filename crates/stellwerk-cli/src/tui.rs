@@ -1,11 +1,11 @@
-//! TUI-02: screen state, clean render seam and subcommand `tui`.
+//! Screen state, clean render seam and subcommand `tui`.
 //!
 //! `render` — the only place where `State` becomes lines. The function is not
 //! knows nothing about the terminal, nothing about the event loop, nothing about crossterm: input — `&State`,
 //! output — `Vec<Line>`. Therefore, the screen is checked in memory, without TTY
 //! (`tests/tui_render.rs`, `TestBackend`). All terminal-related things live in `run_tui`.
 //!
-//! `START` here is only shown: execution launch — TUI-03, and it reuses
+//! `START` here is only shown: the execution launch reuses
 //! the existing path, not the second engine.
 
 use std::io::{self, Stdout};
@@ -23,11 +23,10 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 use ratatui::Terminal;
 
-/// The reason why the current Pi is shown as disabled is literally from TUI-02:
-/// Enabling requires what is not yet present in the slice. The text must match exactly
-/// character by character; editing the line is editing the requirement, not cosmetics.
+/// The reason why the current Pi is shown as disabled:
+/// Enabling requires capabilities not present in this build.
 pub const REAL_PI_REASON: &str =
-    "requires model transport (N2-00) and pre-execution authorization of model-initiated tools";
+    "requires model transport and pre-execution authorization of model-initiated tools";
 
 /// Gate label. The actual launch verification is present, but human solutions are absent —
 /// this `waits for a person`, not `Done` and not `PASS` (Solution 5).

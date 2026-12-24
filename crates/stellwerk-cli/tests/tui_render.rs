@@ -161,7 +161,6 @@ fn real_pi_reason_is_stable() {
         REAL_PI_REASON.contains("model transport"),
         "must mention model transport"
     );
-    assert!(REAL_PI_REASON.contains("N2-00"), "must reference N2-00");
     assert!(
         REAL_PI_REASON.contains("pre-execution authorization"),
         "must mention pre-execution authorization"

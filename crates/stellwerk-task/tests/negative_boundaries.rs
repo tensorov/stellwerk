@@ -94,7 +94,7 @@ fn subagent_escalation() {
 fn publish_unanswered() {
     let model = ModelBinding {
         id: "b".to_owned(),
-        provider: "neuraldeep".to_owned(),
+        provider: "host".to_owned(),
         model_id: "m".to_owned(),
         data_class: DataClass::Public,
         retention: RetentionClass::FirstParty,

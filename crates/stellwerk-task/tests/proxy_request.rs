@@ -1,4 +1,4 @@
-//! N2-00g2: Proxy request body is present, but token still submits only proxy.
+//! Proxy request body is present, but token still submits only proxy.
 //!
 //! The form of the wire is checked as a whole, not individual substrings: order of headers.
 //! `content-length` in bytes — part of the contract with the transport, and "about that" request
@@ -7,7 +7,7 @@
 
 use stellwerk_task::m5::secrets::{ProxyRequest, SecretError, Token, TokenProxy, MAX_BODY};
 
-const NAME: &str = "NEURALDEEP_TOKEN";
+const NAME: &str = "STELLWERK_MODEL_TOKEN";
 const VALUE: &str = "nd-t0ken-never-on-the-wire-twice";
 const HOST: &str = "api.example.ru";
 const PATH: &str = "/v1/chat/completions";

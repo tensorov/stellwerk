@@ -21,17 +21,17 @@ def write_packet(root: Path, name: str, content: str) -> Path:
     return path
 
 
-N2_PACKET = """---
-id: N2/00j1
-milestone: N2
+FRONT_MATTER_PACKET = """---
+id: M1/01
+milestone: M1
 title: Build lifecycle
-depends_on: [N1-09]
+depends_on: [M1-01]
 allowed_changes:
   - crates/stellwerk-cli/src/build_runner.rs
   - crates/stellwerk-cli/tests/build_runner.rs
 ---
 
-# N2/00j1
+# M1/01
 
 ## Why
 
@@ -43,7 +43,7 @@ cargo test -p stellwerk-cli --test build_runner
 ```
 """
 
-N1_PACKET = """# N1-01 — vertical slice
+LEGACY_PACKET = """# M1-01 — vertical slice
 
 **label:** — · **mutation_gate:** no
 **depends_on:** []
@@ -54,10 +54,10 @@ N1_PACKET = """# N1-01 — vertical slice
 - `crates/stellwerk-cli/src/main.rs`
 """
 
-TUI_PACKET = """# TUI-01 — dependency contract
+CONTRACT_PACKET = """# M1-01 — dependency contract
 
 **label:** contract-change · **mutation_gate:** no
-**depends_on:** [TUI-00] · **ADR:** required
+**depends_on:** [M1-00] · **ADR:** required
 
 ## files_allowed
 
@@ -83,16 +83,16 @@ allowed_changes:
 test -s .sisyphus/plans/H1/FINDINGS.md
 """
 
-N2_NO_COMMAND_PACKET = """---
-id: N2/00i1
-milestone: N2
+NO_COMMAND_PACKET = """---
+id: M1/02
+milestone: M1
 title: gate frame path
-depends_on: [N2/00h3e]
+depends_on: [M1/01]
 allowed_changes:
   - crates/stellwerk-task/src/m5/gate_channel.rs
 ---
 
-# N2/00i1
+# M1/02
 
 ## RED
 
@@ -101,31 +101,31 @@ allowed_changes:
 
 
 class TestPacketReplayFormats(unittest.TestCase):
-    def test_read_n2_frontmatter(self) -> None:
+    def test_read_frontmatter(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-00j1.md", N2_PACKET)
+            path = write_packet(Path(tmp), "packet-00j1.md", FRONT_MATTER_PACKET)
             fields, _ = packet_replay.read_fields(path)
-        self.assertEqual(fields.get("id"), "N2/00j1")
-        self.assertEqual(fields.get("milestone"), "N2")
+        self.assertEqual(fields.get("id"), "M1/01")
+        self.assertEqual(fields.get("milestone"), "M1")
         self.assertIn("allowed_changes", fields)
 
-    def test_read_n1_bold_fields(self) -> None:
+    def test_read_legacy_bold_fields(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-01.md", N1_PACKET)
+            path = write_packet(Path(tmp), "packet-01.md", LEGACY_PACKET)
             fields, _ = packet_replay.read_fields(path)
         self.assertIn("depends_on", fields)
         self.assertIn("files_allowed", fields)
 
-    def test_read_tui_bold_fields(self) -> None:
+    def test_read_contract_bold_fields(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-01.md", TUI_PACKET)
+            path = write_packet(Path(tmp), "packet-01.md", CONTRACT_PACKET)
             fields, _ = packet_replay.read_fields(path)
         self.assertIn("depends_on", fields)
         self.assertIn("files_allowed", fields)
 
     def test_red_fallback_to_priemka(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-00j1.md", N2_PACKET)
+            path = write_packet(Path(tmp), "packet-00j1.md", FRONT_MATTER_PACKET)
             cmd = packet_replay.extract_command(path)
         self.assertTrue(cmd.startswith("cargo test"))
 
@@ -137,7 +137,7 @@ class TestPacketReplayFormats(unittest.TestCase):
 
     def test_n2_00i1_remains_no_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = write_packet(Path(tmp), "packet-00i1.md", N2_NO_COMMAND_PACKET)
+            path = write_packet(Path(tmp), "packet-00i1.md", NO_COMMAND_PACKET)
             cmd = packet_replay.extract_command(path)
         self.assertEqual(cmd, "")
 

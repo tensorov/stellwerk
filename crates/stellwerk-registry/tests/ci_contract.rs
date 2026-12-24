@@ -1,6 +1,6 @@
 //! CI contract: the tier-1 gate in `.github/workflows/ci.yml` mirrors `just check`.
 //!
-//! The workflow is data, not Rust behaviour, so this is a string-assert contract
+//! The workflow is data, not Rust behavior, so this is a string-assert contract
 //! test in the same style as `crates/stellwerk-cli/tests/ci_gate.rs`. A missing
 //! job, a forgiving step, a shallow checkout or a floating toolchain makes the
 //! gate untrustworthy even when every individual command is correct, so each
@@ -8,6 +8,8 @@
 //!
 //! The expected-RED spec suite is deliberately NOT part of this gate: it lives
 //! in a separate workflow (task 19) and must stay out of branch protection.
+//! Full `stellwerk-task` and `stellwerk-gateway` test jobs are part of this gate;
+//! the expected-RED suite itself is not.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -76,8 +78,11 @@ fn ci_has_all_tier_one_jobs() {
         "registry",
         "core",
         "store",
+        "task",
+        "gateway",
         "risk-tables",
         "scripts",
+        "worker-tests",
         "repo-hygiene",
         "history",
         "plan-lint",
@@ -94,13 +99,18 @@ fn ci_runs_the_local_gate_recipes() {
     let yaml = ci_yaml();
     for cmd in [
         "cargo fmt --all -- --check",
-        "cargo clippy --workspace --all-targets -- -D warnings",
+        "cargo clippy --locked --workspace --all-targets -- -D warnings",
         "cargo test -p stellwerk-registry --locked",
         "cargo test -p stellwerk-core --locked",
         "cargo test -p stellwerk-store --locked",
-        "cargo test -p xtask --test ledger_encoding",
+        "cargo test --locked -p xtask --test ledger_encoding",
         "just scripts",
-        "cargo test -p stellwerk-registry --test repo_hygiene",
+        "cargo test -p stellwerk-task --locked --no-fail-fast",
+        "cargo test -p stellwerk-gateway --locked --no-fail-fast",
+        "cargo test --locked -p stellwerk-gateway --test permission --test gate --test gate_ask",
+        "just scripts",
+        "bash scripts/worker/tests/run.sh",
+        "cargo test --locked -p stellwerk-registry --test repo_hygiene",
         "bash scripts/scan-history.sh",
         "./scripts/plan-lint.sh",
     ] {
@@ -154,12 +164,11 @@ fn ci_uses_full_history_and_pinned_toolchain() {
 #[test]
 fn ci_does_not_duplicate_the_expected_red_spec_suite() {
     let yaml = ci_yaml();
-    for token in ["stellwerk-task", "stellwerk-gateway", "expected RED"] {
-        assert!(
-            !yaml.contains(token),
-            "`{token}` belongs to the separate RED workflow (task 19), not the hard gate:\n{yaml}"
-        );
-    }
+    let token = "expected RED";
+    assert!(
+        !yaml.contains(token),
+        "`{token}` belongs to the separate RED workflow (task 19), not the hard gate:\n{yaml}"
+    );
 }
 
 #[test]

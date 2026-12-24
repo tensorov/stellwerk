@@ -7,7 +7,7 @@ Stellwerk is a policy-gated runtime for agent tasks: every workspace change pass
 ```sh
 cargo build --release
 cargo run -p stellwerk-cli -- --demo
-cargo run -p stellwerk-cli -- verify --strict
+cargo run -p stellwerk-cli -- verify --store <store.db> <task-id> --strict
 ```
 
 `just check` is the strict validation gate.

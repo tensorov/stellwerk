@@ -1,4 +1,4 @@
-// N2-00f: the only Pi extension inside the sandbox: two host AF_UNIX sockets, no network and no key.
+// The only Pi extension inside the sandbox: two host AF_UNIX sockets, no network and no key.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { connect, type Socket } from "node:net";

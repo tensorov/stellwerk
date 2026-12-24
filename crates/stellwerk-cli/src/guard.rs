@@ -959,8 +959,10 @@ fn path_outside_workspace(token: &str, workspace: &Path) -> Option<String> {
     } else {
         PathBuf::from(trimmed)
     };
+    let workspace = normalize_lexically(workspace);
     if candidate.is_absolute() {
-        if candidate.starts_with(workspace) {
+        let candidate = normalize_lexically(&candidate);
+        if candidate.starts_with(&workspace) {
             None
         } else {
             Some(candidate.display().to_string())
@@ -969,7 +971,7 @@ fn path_outside_workspace(token: &str, workspace: &Path) -> Option<String> {
         .components()
         .any(|component| component == Component::ParentDir)
     {
-        let mut normalized = workspace.to_path_buf();
+        let mut normalized = workspace.clone();
         for component in candidate.components() {
             match component {
                 Component::CurDir => {}
@@ -979,7 +981,7 @@ fn path_outside_workspace(token: &str, workspace: &Path) -> Option<String> {
                 other => normalized.push(other.as_os_str()),
             }
         }
-        if normalized.starts_with(workspace) {
+        if normalized.starts_with(&workspace) {
             None
         } else {
             Some(normalized.display().to_string())
@@ -987,6 +989,20 @@ fn path_outside_workspace(token: &str, workspace: &Path) -> Option<String> {
     } else {
         None
     }
+}
+
+fn normalize_lexically(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    normalized
 }
 
 fn print_findings(findings: &[Finding]) {
@@ -1683,6 +1699,20 @@ mod tests {
         let ids: Vec<&str> = findings.iter().map(|f| f.rule_id.as_str()).collect();
         assert!(ids.contains(&RULE_RM_RF));
         assert!(ids.contains(&RULE_WRITE_OUTSIDE_WORKSPACE));
+    }
+
+    #[test]
+    fn absolute_path_escape_is_flagged_outside_workspace() {
+        for token in ["/workspace/../outside", "/workspace/./sub/../../outside"] {
+            assert_eq!(
+                path_outside_workspace(token, Path::new("/workspace")).as_deref(),
+                Some("/outside")
+            );
+        }
+        assert_eq!(
+            path_outside_workspace("/workspace/sub/file", Path::new("/workspace")),
+            None
+        );
     }
 
     #[test]

@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use stellwerk_cli::build_runner::{run_build, BuildRun};
 use stellwerk_cli::host_model::ModelConfig;
-use stellwerk_cli::plan::{BuildRequest, HOST_MODEL_ID};
+use stellwerk_cli::plan::BuildRequest;
 use stellwerk_cli::run_task_with;
 use stellwerk_store::{EventStore, SqliteStore};
 use stellwerk_task::evidence::{EvidenceKind, EvidenceLedger};
@@ -91,7 +91,7 @@ fn run_cli_with(task_path: &Path, pi: Option<&Path>, home: &Path) -> RunResult {
 fn run_cli_with_cwd(task_path: &Path, pi: Option<&Path>, home: &Path, cwd: &Path) -> RunResult {
     let config = home.join(".config/stellwerk");
     std::fs::create_dir_all(&config).expect("create agent config dir");
-    std::fs::write(config.join("neuraldeep.token"), "test-token\n").expect("write dummy token");
+    std::fs::write(config.join("model.token"), "test-token\n").expect("write dummy token");
     let mut command = Command::new(env!("CARGO_BIN_EXE_stellwerk"));
     command.current_dir(cwd).arg("run").arg(task_path);
     // Isolation from the developer's machine: the absence of Pi is checked on an empty HOME,
@@ -99,6 +99,9 @@ fn run_cli_with_cwd(task_path: &Path, pi: Option<&Path>, home: &Path, cwd: &Path
     command.env_remove("PI_BIN");
     command.env_remove("STELLWERK_PI_EXTENSION");
     command.env_remove("XDG_CONFIG_HOME");
+    command.env_remove("STELLWERK_MODEL_TOKEN_FILE");
+    command.env("STELLWERK_MODEL_BASE_URL", "http://127.0.0.1:9/v1");
+    command.env("STELLWERK_MODEL_ID", "test-model");
     command.env("HOME", home);
     if let Some(pi) = pi {
         command.env("PI_BIN", pi);
@@ -665,7 +668,7 @@ fn serve_counting(bodies: &[&str]) -> CountingBackend {
 #[test]
 fn run_task_with_drives_one_model_turn_and_one_gate_request() {
     let dir = scratch_dir("channels");
-    let token = dir.join("neuraldeep.token");
+    let token = dir.join("model.token");
     std::fs::write(&token, "test-token\n").expect("Token");
     std::fs::create_dir_all(dir.join("ws")).expect("ws fixture");
     let pi = socket_pi(&dir);
@@ -674,7 +677,7 @@ fn run_task_with_drives_one_model_turn_and_one_gate_request() {
     let toml = "[task]\nid = \"v2-05a\"\ngoal = \"echo hello\"\nworkspace_ref = \"ws\"\nmodel_ref = \"m\"\npacket = \"V2/05a\"\nprofile = \"pi\"\nevidence_policy = \"e\"\n\n[task.limits]\nmax_files = 1\nmax_diff_lines = 1\ntimeout_seconds = 30\nmax_retries = 0\ncontext_budget_tokens = 1\ndata_class = \"internal\"\n";
     std::fs::write(&task_path, toml).expect("write fixture");
 
-    let config = ModelConfig::with_token_path(&backend.base_url, HOST_MODEL_ID, &token)
+    let config = ModelConfig::with_token_path(&backend.base_url, "test-model", &token)
         .map_err(|e| e.to_string())
         .expect("model config");
     let result = run_task_with(&task_path, config, &pi, &pi_extension()).expect("run");
@@ -727,6 +730,7 @@ fn run_cli_uses_explicit_backend_url_and_token_file() {
         .env("HOME", &home)
         .env("PI_BIN", &pi)
         .env("STELLWERK_PI_EXTENSION", pi_extension())
+        .env("STELLWERK_MODEL_ID", "test-model")
         .output()
         .expect("cli binary should spawn");
 
@@ -789,6 +793,7 @@ fn stub_model_run_writes_receipt_verifies_and_records_ledger() {
         .env("HOME", &home)
         .env("PI_BIN", &pi)
         .env("STELLWERK_PI_EXTENSION", pi_extension())
+        .env("STELLWERK_MODEL_ID", "test-model")
         .output()
         .expect("cli binary should spawn");
 
@@ -919,6 +924,9 @@ fn run_task_without_model_config_refuses_by_name() {
         .env_remove("HOME")
         .env_remove("PI_BIN")
         .env_remove("STELLWERK_PI_EXTENSION")
+        .env_remove("STELLWERK_MODEL_BASE_URL")
+        .env_remove("STELLWERK_MODEL_ID")
+        .env_remove("STELLWERK_MODEL_TOKEN_FILE")
         .output()
         .expect("cli binary should spawn");
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -971,9 +979,9 @@ fn run_against_workspace_copy_sees_files() {
     let toml = format!("[task]\nid = \"v2-05b-copy\"\ngoal = \"echo hello\"\nworkspace_ref = \"{}\"\nmodel_ref = \"m\"\npacket = \"V2/05b\"\nprofile = \"pi\"\nevidence_policy = \"e\"\n\n[task.limits]\nmax_files = 1\nmax_diff_lines = 1\ntimeout_seconds = 30\nmax_retries = 0\ncontext_budget_tokens = 1\ndata_class = \"internal\"\n", ws.display());
     std::fs::write(&task_path, toml).expect("write task");
 
-    let token = dir.join("neuraldeep.token");
+    let token = dir.join("model.token");
     std::fs::write(&token, "test-token\n").expect("token");
-    let config = ModelConfig::with_token_path("http://127.0.0.1:9/v1", HOST_MODEL_ID, &token)
+    let config = ModelConfig::with_token_path("http://127.0.0.1:9/v1", "test-model", &token)
         .expect("model config");
     let pi = workspace_pi(&dir, &marker);
 
@@ -996,9 +1004,9 @@ fn missing_workspace_is_named_refusal() {
     let toml = format!("[task]\nid = \"v2-05b-missing\"\ngoal = \"echo hello\"\nworkspace_ref = \"{}\"\nmodel_ref = \"m\"\npacket = \"V2/05b\"\nprofile = \"pi\"\nevidence_policy = \"e\"\n\n[task.limits]\nmax_files = 1\nmax_diff_lines = 1\ntimeout_seconds = 30\nmax_retries = 0\ncontext_budget_tokens = 1\ndata_class = \"internal\"\n", absent.display());
     std::fs::write(&task_path, toml).expect("write task");
 
-    let token = dir.join("neuraldeep.token");
+    let token = dir.join("model.token");
     std::fs::write(&token, "test-token\n").expect("token");
-    let config = ModelConfig::with_token_path("http://127.0.0.1:9/v1", HOST_MODEL_ID, &token)
+    let config = ModelConfig::with_token_path("http://127.0.0.1:9/v1", "test-model", &token)
         .expect("model config");
     let pi = fake_pi(&dir, "FAKE_PI_INVOKED");
 
@@ -1114,13 +1122,13 @@ fn run_task_with_real_pi() {
     let toml = format!("[task]\nid = \"v2-05b-real\"\ngoal = \"echo hello\"\nworkspace_ref = \"{}\"\nmodel_ref = \"m\"\npacket = \"V2/05b\"\nprofile = \"pi\"\nevidence_policy = \"e\"\n\n[task.limits]\nmax_files = 1\nmax_diff_lines = 1\ntimeout_seconds = 30\nmax_retries = 0\ncontext_budget_tokens = 1\ndata_class = \"internal\"\n", ws.display());
     std::fs::write(&task_path, toml).expect("write task");
 
-    let token = dir.join("neuraldeep.token");
+    let token = dir.join("model.token");
     std::fs::write(&token, "test-token\n").expect("token");
     let backend = serve_counting(&[
         r#"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"r1","function":{"name":"read","arguments":"{\"path\":\"readme.txt\"}"}}]}}]}"#,
         r#"{"choices":[{"message":{"content":"done"}}]}"#,
     ]);
-    let config = ModelConfig::with_token_path(&backend.base_url, HOST_MODEL_ID, &token)
+    let config = ModelConfig::with_token_path(&backend.base_url, "test-model", &token)
         .expect("model config");
     let pi = real_pi_launcher(&pi_layout(&dir, &real));
 

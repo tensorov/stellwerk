@@ -5,9 +5,8 @@ Threshold is configurable (LOOP_CONSEC_LIMIT, default 20). Upon N+1 identical
 tool-calls in a row (tool + normalized args) — SIGTERM to worker process,
 then SIGKILL after LOOP_KILL_AFTER seconds. Marker: <run>/loop_guard.json.
 
-Origin: .ablation-solpi (SoL-Pi ablation) — qwen3.6 went into a cycle on
-packet-07a (104 identical grep in a row out of 166 steps). The requirement is fixed in
-.stellwerk/FINDINGS.md F-2026-09-26-01.
+Origin: a worker measurement in which a model entered a repetition cycle
+(104 identical grep calls in a row out of 166 steps).
 """
 import argparse
 import json

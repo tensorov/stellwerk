@@ -1,4 +1,4 @@
-//! N2-00h3b: platform Build — copy without history, policy C and service channels.
+//! platform Build — copy without history, policy C and service channels.
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
@@ -40,7 +40,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn binding() -> stellwerk_core::contract::ModelBinding {
     serde_json::from_str(
-        r#"{"id":"b1","provider":"neuraldeep","model_id":"qwen3.6-unlim-xl-noreason","data_class":"public","retention":"first_party","context_window":138336,"max_output":41500,"budget_tokens_per_task":100000}"#,
+        r#"{"id":"b1","provider":"host","model_id":"test-model","data_class":"public","retention":"first_party","context_window":138336,"max_output":41500,"budget_tokens_per_task":100000}"#,
     )
     .expect("binding")
 }

@@ -99,7 +99,7 @@ const R5: ToolRisk = ToolRisk::Classified(RiskClass::R5);
 fn holds_any_data() -> ModelBinding {
     ModelBinding {
         id: "b".into(),
-        provider: "neuraldeep".into(),
+        provider: "host".into(),
         model_id: "m".into(),
         data_class: DataClass::Public,
         retention: RetentionClass::FirstParty,

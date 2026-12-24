@@ -16,7 +16,7 @@ use stellwerk_gateway::permission::ToolRisk;
 fn binding(data_class: DataClass, retention: RetentionClass) -> ModelBinding {
     ModelBinding {
         id: "b".into(),
-        provider: "neuraldeep".into(),
+        provider: "host".into(),
         model_id: "m".into(),
         data_class,
         retention,

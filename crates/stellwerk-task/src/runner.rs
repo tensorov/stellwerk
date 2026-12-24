@@ -224,6 +224,41 @@ mod policy {
                 .ok_or_else(|| PolicyError::NoRule(format!("{risk:?}")))
         }
 
+        pub fn resolve_for(
+            &self,
+            risk: ToolRisk,
+            caller: PolicyLevel,
+        ) -> Result<&PolicyRule, PolicyError> {
+            let mut matching = self.rules.iter().filter(|rule| rule.risk.matches(risk));
+            let mut selected: Option<&PolicyRule> = None;
+            let mut ineligible: Option<&PolicyRule> = None;
+            for rule in matching.by_ref() {
+                if caller < rule.min_caller {
+                    if ineligible.is_none_or(|current| {
+                        (rule.priority, rule.outcome.rank())
+                            > (current.priority, current.outcome.rank())
+                    }) {
+                        ineligible = Some(rule);
+                    }
+                    continue;
+                }
+                if selected.is_none_or(|current| {
+                    (rule.priority, rule.outcome.rank())
+                        > (current.priority, current.outcome.rank())
+                }) {
+                    selected = Some(rule);
+                }
+            }
+            selected.ok_or_else(|| match ineligible {
+                Some(rule) => PolicyError::InsufficientCaller {
+                    rule_id: rule.rule_id.clone(),
+                    required: rule.min_caller,
+                    actual: caller,
+                },
+                None => PolicyError::NoRule(format!("{risk:?}")),
+            })
+        }
+
         pub fn resolve_id(&self, rule_id: &str) -> Option<&PolicyRule> {
             self.rules.iter().find(|rule| rule.rule_id == rule_id)
         }
@@ -276,6 +311,12 @@ mod policy {
         Unreadable(String, String),
         #[error("no policy rule for {0}")]
         NoRule(String),
+        #[error("rule `{rule_id}` requires caller {required:?}, got {actual:?}")]
+        InsufficientCaller {
+            rule_id: String,
+            required: PolicyLevel,
+            actual: PolicyLevel,
+        },
         #[error("embedded policy: {0}")]
         Embedded(String),
     }
@@ -423,6 +464,32 @@ verdict = "allow"
                 .resolve(ToolRisk::Classified(RiskClass::R2))
                 .expect("rule");
             assert_eq!(rule.rule_id, "deny-r2");
+        }
+
+        #[test]
+        fn policy_resolve_for_rejects_caller_below_rule_minimum() {
+            let manifest = PolicyManifest::parse(TWO_RULES).expect("policy");
+            let rule = manifest
+                .resolve_for(
+                    ToolRisk::Classified(RiskClass::R2),
+                    PolicyLevel::L3Maintainer,
+                )
+                .expect("rule");
+            assert_eq!(rule.rule_id, "deny-r2");
+            let denied = manifest
+                .resolve_for(
+                    ToolRisk::Classified(RiskClass::R2),
+                    PolicyLevel::L2Contributor,
+                )
+                .expect_err("caller below minimum");
+            assert!(matches!(
+                denied,
+                PolicyError::InsufficientCaller {
+                    rule_id,
+                    required: PolicyLevel::L3Maintainer,
+                    actual: PolicyLevel::L2Contributor,
+                } if rule_id == "deny-r2"
+            ));
         }
 
         #[test]
@@ -768,12 +835,35 @@ pub fn authorize(call: &Call, caller: PolicyLevel, registry: &dyn RiskRegistry) 
         model: call.model.clone(),
         interactive: call.interactive,
     };
-    let policy = match PolicyManifest::embedded().and_then(|manifest| {
-        manifest
-            .resolve(applied)
-            .map(|rule| PolicyRef::of(manifest, rule))
-    }) {
-        Ok(policy) => Some(policy),
+    let manifest = match PolicyManifest::embedded() {
+        Ok(manifest) => manifest,
+        Err(err) => {
+            return GateDecision {
+                risk: applied,
+                verdict: CallVerdict::Deny {
+                    reason: format!("policy_unavailable: {err}"),
+                },
+                policy: None,
+            };
+        }
+    };
+    let (policy, insufficient) = match manifest.resolve_for(applied, caller) {
+        Ok(rule) => (Some(PolicyRef::of(manifest, rule)), None),
+        Err(PolicyError::InsufficientCaller { .. }) => {
+            let rule = match manifest.resolve(applied) {
+                Ok(rule) => rule,
+                Err(err) => {
+                    return GateDecision {
+                        risk: applied,
+                        verdict: CallVerdict::Deny {
+                            reason: format!("policy_unavailable: {err}"),
+                        },
+                        policy: None,
+                    };
+                }
+            };
+            (Some(PolicyRef::of(manifest, rule)), Some(rule))
+        }
         Err(err) => {
             return GateDecision {
                 risk: applied,
@@ -785,9 +875,25 @@ pub fn authorize(call: &Call, caller: PolicyLevel, registry: &dyn RiskRegistry) 
         }
     };
 
+    let verdict = decide(&request);
+    if let Some(rule) = insufficient {
+        if !matches!(verdict, CallVerdict::Deny { .. }) {
+            return GateDecision {
+                risk: applied,
+                verdict: CallVerdict::Deny {
+                    reason: format!(
+                        "policy_denied: rule `{}` requires caller {:?}, got {caller:?}",
+                        rule.rule_id, rule.min_caller
+                    ),
+                },
+                policy,
+            };
+        }
+    }
+
     GateDecision {
         risk: applied,
-        verdict: decide(&request),
+        verdict,
         policy,
     }
 }
@@ -1149,9 +1255,9 @@ const NOBODY_TO_ASK: &str =
     "nobody to ask: this pass is non-interactive and there is no answer channel";
 
 /// Reason `Ask`: question is posed, but it is impossible to resolve it in this run. Interactive
-/// path leads to M4-07, and until it `Ask` remains a fact, not a quiet one `Allow`.
+/// path is not available, and until it `Ask` remains a fact, not a quiet one `Allow`.
 const ANSWER_PENDING: &str =
-    "question asked, no answer received: the answer channel will appear in M4-07";
+    "question asked, no answer received: no answer channel is available in this pass";
 
 /// Write `policy.checkpoint` before the first check of the task. Repeat call with the same
 /// one `policy_id`/`version`/`digest` — no-op; other — refusal, not overwrite

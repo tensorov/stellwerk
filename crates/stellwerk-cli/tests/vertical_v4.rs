@@ -63,7 +63,7 @@ fn outcome() -> RunOutcome {
 fn binding() -> ModelBinding {
     ModelBinding {
         id: "b-v04".into(),
-        provider: "neuraldeep".into(),
+        provider: "host".into(),
         model_id: "m-v04".into(),
         data_class: DataClass::Public,
         retention: RetentionClass::FirstParty,
