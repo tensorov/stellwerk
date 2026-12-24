@@ -1,0 +1,85 @@
+name: Stellwerk Verify
+description: Install a packaged Stellwerk binary and verify a portable receipt bundle offline.
+inputs:
+  archive-url:
+    description: HTTPS URL of a stellwerk-<version>-<target>.tar.gz package
+    required: true
+  checksum-url:
+    description: HTTPS URL of the matching .tar.gz.sha256 manifest
+    required: true
+  bundle:
+    description: Path to a portable receipt bundle JSON produced by stellwerk export
+    required: true
+  task:
+    description: Optional task id expected in the bundle
+    required: false
+    default: ""
+outputs:
+  binary:
+    description: Installed stellwerk binary path
+    value: ${{ steps.install.outputs.binary }}
+runs:
+  using: composite
+  steps:
+    - name: Install packaged Stellwerk
+      id: install
+      shell: bash
+      env:
+        ARCHIVE_URL: ${{ inputs.archive-url }}
+        CHECKSUM_URL: ${{ inputs.checksum-url }}
+      run: |
+        set -euo pipefail
+        fail() { printf '::error::%s\n' "$*" >&2; exit 1; }
+        for url in "$ARCHIVE_URL" "$CHECKSUM_URL"; do
+          case "$url" in
+            https://*) ;;
+            *) fail "package URL must use https: $url" ;;
+          esac
+        done
+        work="$RUNNER_TEMP/stellwerk-verify"
+        rm -rf "$work"
+        mkdir -p "$work"
+        archive="$work/stellwerk.tar.gz"
+        manifest="$work/stellwerk.tar.gz.sha256"
+        curl --proto '=https' --tlsv1.2 -fsSL "$ARCHIVE_URL" -o "$archive"
+        curl --proto '=https' --tlsv1.2 -fsSL "$CHECKSUM_URL" -o "$manifest"
+        expected="$(awk 'NR == 1 { print $1 }' "$manifest")"
+        [ "${#expected}" -eq 64 ] || fail "checksum manifest has no SHA-256 digest"
+        case "$expected" in
+          *[!0-9a-f]*) fail "checksum manifest digest is not lowercase hex" ;;
+        esac
+        actual="$(sha256sum "$archive" | awk '{ print $1 }')"
+        [ "$actual" = "$expected" ] || fail "package SHA-256 mismatch"
+        tar -xzf "$archive" -C "$work"
+        pkg=""
+        for candidate in "$work"/stellwerk-*; do
+          [ -d "$candidate" ] || continue
+          [ -z "$pkg" ] || fail "package has more than one top-level directory"
+          pkg="$candidate"
+        done
+        [ -n "$pkg" ] || fail "package has no top-level directory"
+        install_dir="$RUNNER_TEMP/stellwerk/bin"
+        rm -rf "$install_dir"
+        mkdir -p "$install_dir"
+        for binary in stellwerk stellwerk-task; do
+          [ -x "$pkg/$binary" ] || fail "package lacks executable $binary"
+          "$pkg/$binary" --help >/dev/null
+          install -m 0755 "$pkg/$binary" "$install_dir/$binary"
+        done
+        printf '%s\n' "$install_dir" >> "$GITHUB_PATH"
+        printf 'binary=%s\n' "$install_dir/stellwerk" >> "$GITHUB_OUTPUT"
+    - name: Verify receipt bundle
+      shell: bash
+      env:
+        STELLWERK_BIN: ${{ steps.install.outputs.binary }}
+        BUNDLE: ${{ inputs.bundle }}
+        TASK: ${{ inputs.task }}
+      run: |
+        set -euo pipefail
+        [ -x "$STELLWERK_BIN" ] || { printf '::error::installed binary is missing: %s\n' "$STELLWERK_BIN" >&2; exit 1; }
+        [ -f "$BUNDLE" ] || { printf '::error::receipt bundle is missing: %s\n' "$BUNDLE" >&2; exit 1; }
+        if [ -n "$TASK" ]; then
+          "$STELLWERK_BIN" verify --bundle "$BUNDLE" "$TASK"
+        else
+          "$STELLWERK_BIN" verify --bundle "$BUNDLE"
+        fi

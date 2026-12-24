@@ -1,0 +1,21 @@
+name: mutation
+
+# Mutation gate: isolated from the tier-1 strict gate because cargo-mutants is
+# expensive. It uses the same pinned toolchain as every other workflow (ADR-0043).
+# This workflow complements ADR-0027; it is not part of `just check`.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 2 * * 0"
+
+jobs:
+  mutation:
+    name: mutation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - run: cargo install --locked cargo-mutants --version 27.1.0
+      - run: cargo xtask mutation-task
+      - run: cargo xtask mutation-gateway

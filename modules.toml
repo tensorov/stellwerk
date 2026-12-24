@@ -1,0 +1,23 @@
+[registry]
+context_budget_tokens  = 44000
+autoload_budget_tokens = 3000
+lazy_budget_tokens     = 5000
+
+# Byte-to-token coefficients for qwen 35b a3b. Measured once:
+# empty session without AttestationGate vs with AttestationGate (8602 -> 9415),
+# difference of 813 tokens divided by bytes of real polyforge-mcp schema (4034 bytes,
+# `stellwerk module measure polyforge`).
+[registry.calibration]
+tokens_per_byte = 0.2015369360   # 813 / 4034
+measured_at     = "2026-09-26T21:47:46Z"
+
+[module.polyforge]
+kind     = "mcp"
+autoload = true
+risk     = "R3"
+source   = { git = "https://github.com/stellwerk-rs/polyforge", rev = "b81f5848d5131d730f72d67e81db50f7377ab0c7" }
+command  = "polyforge-mcp"
+tools    = ["evidence_append", "evidence_verify", "gate_evaluate", "gate_report"]
+context_cost_tokens = 0
+# filler `stellwerk module measure`
+update   = { channel = "tag", policy = "pr" }

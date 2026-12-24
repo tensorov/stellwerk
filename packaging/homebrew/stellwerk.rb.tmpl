@@ -1,0 +1,35 @@
+class Stellwerk < Formula
+  desc "Operator CLI for attested agent workflows"
+  homepage "https://github.com/stellwerk-rs/stellwerk"
+  version "__VERSION__"
+  license "Apache-2.0"
+
+  on_macos do
+    on_arm do
+      url "https://github.com/stellwerk-rs/stellwerk/releases/download/v__VERSION__/stellwerk-__VERSION__-aarch64-apple-darwin.tar.gz"
+      sha256 "__SHA256_MACOS_ARM__"
+    end
+
+    on_intel do
+      url "https://github.com/stellwerk-rs/stellwerk/releases/download/v__VERSION__/stellwerk-__VERSION__-x86_64-apple-darwin.tar.gz"
+      sha256 "__SHA256_MACOS_INTEL__"
+    end
+  end
+
+  on_linux do
+    on_intel do
+      url "https://github.com/stellwerk-rs/stellwerk/releases/download/v__VERSION__/stellwerk-__VERSION__-x86_64-unknown-linux-musl.tar.gz"
+      sha256 "__SHA256_LINUX_INTEL__"
+    end
+  end
+
+  def install
+    bin.install "stellwerk"
+    bin.install "stellwerk-task"
+  end
+
+  test do
+    assert_match "stellwerk #{version}", shell_output("#{bin}/stellwerk --version")
+    assert_match "complete -F _stellwerk stellwerk", shell_output("#{bin}/stellwerk completions bash")
+  end
+end

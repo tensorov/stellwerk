@@ -1,0 +1,48 @@
+[package]
+name = "stellwerk-task"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+stellwerk-core  = { path = "../stellwerk-core" }
+stellwerk-store = { path = "../stellwerk-store" }
+# F-10: without this line, decide() from gateway is unreachable from the runner — the crate
+# task did not see the permission layer at all.
+stellwerk-gateway = { path = "../stellwerk-gateway" }
+serde           = { workspace = true }
+serde_json      = { workspace = true, features = ["float_roundtrip"] }
+sha2            = { workspace = true }
+toml            = { workspace = true }
+thiserror       = { workspace = true }
+clap            = { workspace = true }
+tokio           = { workspace = true }
+# N1-08: the evidence chain lives in a separate SQLite table. The crate is already
+# in [workspace.dependencies] and wired into stellwerk-store; here is only the line,
+# no new external dependency is introduced.
+rusqlite        = { workspace = true }
+# TLS for the host backend. The client is ours (TokenProxy::send); only the TLS
+# layer is taken from the external crate.
+rustls          = { workspace = true }
+webpki-roots    = { workspace = true }
+# Ed25519 detached receipt signature; ring is already in the graph via rustls.
+ring            = { workspace = true }
+# ADR-0039: Linux inotify observation for ephemeral canary decoys.
+inotify          = { workspace = true }
+# P4.5: safe Landlock LSM wrapper; the helper applies rules and then execs.
+landlock        = { workspace = true }
+# ADR-0042: raw seccomp/socket syscalls behind src/sys.
+libc            = { workspace = true }
+
+[features]
+# Real-Pi integration tests stay behind this feature. Without it the crate
+# builds and passes without Pi; with it, a missing `PI_BIN` is an immediate failure.
+real-pi = []
+
+[dev-dependencies]
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

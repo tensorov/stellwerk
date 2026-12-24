@@ -1,0 +1,67 @@
+[policy]
+id = "stellwerk-default"
+version = 1
+
+[[rule]]
+rule_id = "r0-allow"
+reason_code = "read_only_local"
+priority = 10
+risk = "R0"
+min_caller = "L0Local"
+verdict = "allow"
+
+[[rule]]
+rule_id = "r1-allow"
+reason_code = "workspace_write"
+priority = 10
+risk = "R1"
+min_caller = "L2Contributor"
+verdict = "allow"
+
+[[rule]]
+rule_id = "r2-ask"
+reason_code = "network_egress"
+priority = 20
+risk = "R2"
+min_caller = "L3Maintainer"
+verdict = "ask"
+
+[[rule]]
+rule_id = "r3-ask"
+reason_code = "secret_access"
+priority = 30
+risk = "R3"
+min_caller = "L5Owner"
+verdict = "ask"
+
+[[rule]]
+rule_id = "r4-ask"
+reason_code = "external_effect"
+priority = 40
+risk = "R4"
+min_caller = "L5Owner"
+verdict = "ask"
+
+[[rule]]
+rule_id = "r5-deny"
+reason_code = "irreversible_destruction"
+priority = 50
+risk = "R5"
+min_caller = "L5Owner"
+verdict = "deny"
+
+[[rule]]
+rule_id = "unclassified-ask"
+reason_code = "risk_unclassified"
+priority = 60
+risk = "unclassified"
+min_caller = "L5Owner"
+verdict = "ask"
+
+[[rule]]
+rule_id = "registry-refused"
+reason_code = "registry_refused"
+priority = 5
+risk = "unclassified"
+min_caller = "L5Owner"
+verdict = "deny"

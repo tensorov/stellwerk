@@ -1,0 +1,42 @@
+[package]
+name = "stellwerk-cli"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "stellwerk"
+path = "src/main.rs"
+
+[lib]
+name = "stellwerk_cli"
+path = "src/lib.rs"
+
+[dependencies]
+stellwerk-core = { path = "../stellwerk-core" }
+stellwerk-task = { path = "../stellwerk-task" }
+stellwerk-store = { path = "../stellwerk-store" }
+stellwerk-gateway = { path = "../stellwerk-gateway" }
+stellwerk-registry = { path = "../stellwerk-registry" }
+clap = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+sha2 = { workspace = true }
+rusqlite = { workspace = true }
+
+[dev-dependencies]
+ratatui = { workspace = true }
+crossterm = { workspace = true }
+
+[features]
+# B-03 follow-up: real-Pi CLI integration tests are explicit, never part of the
+# offline default suite. With this feature a missing PI_BIN fails the test.
+real-pi = []
+
+[lints]
+workspace = true

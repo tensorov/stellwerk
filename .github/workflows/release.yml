@@ -1,0 +1,116 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  static:
+    name: package ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: macos-15-intel
+            target: x86_64-apple-darwin
+    env:
+      RUSTUP_TOOLCHAIN: "1.99.0"
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: dtolnay/rust-toolchain@1.99.0
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install musl C toolchain
+        if: endsWith(matrix.target, '-linux-musl')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+      - name: Build and package
+        env:
+          CC_x86_64_unknown_linux_musl: musl-gcc
+          CC_aarch64_unknown_linux_musl: musl-gcc
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "${{ matrix.target }}" == *-linux-musl ]]; then
+            bash scripts/build-musl.sh --target "${{ matrix.target }}" --version "$VERSION" --out dist
+          else
+            bash scripts/package.sh --target "${{ matrix.target }}" --version "$VERSION" --out dist
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stellwerk-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.sha256
+          if-no-files-found: error
+
+  formula:
+    name: publish release and formula
+    needs: static
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          sha() {
+            local archive="dist/stellwerk-${VERSION}-${1}.tar.gz"
+            [ -f "$archive" ] || { echo "missing release archive: $archive" >&2; exit 1; }
+            [ -f "$archive.sha256" ] || { echo "missing manifest: $archive.sha256" >&2; exit 1; }
+            (cd dist && sha256sum -c "$(basename "$archive").sha256") >/dev/null
+            sha256sum "$archive" | awk '{print $1}'
+          }
+          bash scripts/render-brew-formula.sh \
+            --version "$VERSION" \
+            --out dist/stellwerk.rb \
+            --sha256-macos-arm "$(sha aarch64-apple-darwin)" \
+            --sha256-macos-intel "$(sha x86_64-apple-darwin)" \
+            --sha256-linux-intel "$(sha x86_64-unknown-linux-musl)"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" \
+              dist/*.tar.gz dist/*.sha256 dist/stellwerk.rb --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "$GITHUB_REF_NAME" \
+              --generate-notes \
+              dist/*.tar.gz dist/*.sha256 dist/stellwerk.rb
+          fi
+
+  image:
+    name: publish GHCR image
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build \
+            --build-arg "STELLWERK_GIT_SHA=${GITHUB_SHA}" \
+            --tag "${IMAGE}:${GITHUB_REF_NAME}" \
+            --tag "${IMAGE}:sha-${GITHUB_SHA::12}" \
+            --tag "${IMAGE}:latest" \
+            .
+          docker push "${IMAGE}:${GITHUB_REF_NAME}"
+          docker push "${IMAGE}:sha-${GITHUB_SHA::12}"
+          docker push "${IMAGE}:latest"

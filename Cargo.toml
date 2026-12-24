@@ -1,0 +1,57 @@
+[workspace]
+resolver = "2"
+members  = ["crates/stellwerk-core", "crates/stellwerk-registry", "crates/stellwerk-store", "crates/stellwerk-task", "crates/stellwerk-gateway", "crates/stellwerk-cli", "xtask"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+rust-version = "1.99.0"   # Single pinned toolchain.
+description = "Attested agent orchestration workspace with evidence-gated task execution"
+repository = "https://github.com/stellwerk-rs/stellwerk"
+homepage = "https://github.com/stellwerk-rs/stellwerk"
+readme = "README.md"
+authors = ["Aleksei Molchanov <aleksei.v.molchanov@gmail.com>"]
+
+[workspace.dependencies]
+clap       = { version = "4.6.7", features = ["derive"] }
+serde      = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+toml       = "1.1.6"
+anyhow     = "1.0.104"
+thiserror  = "2.0.20"
+tokio      = { version = "1.53.1", features = ["rt-multi-thread", "macros", "process", "io-util", "time"] }
+tracing    = "0.1.44"
+sha2       = "0.10.9"
+# Local SQLite storage for the federation; a later backend may be PostgreSQL.
+rusqlite   = { version = "0.33", features = ["bundled"] }
+rmcp       = { version = "3.4.0", default-features = false, features = ["client", "transport-child-process"] }
+# TUI engines for the interactive terminal layer. Both are pinned exactly:
+# the TUI is sensitive to mismatches between the backend and ratatui.
+ratatui    = "=0.30.2"
+crossterm  = "=0.29.0"
+# TLS for the host HTTP backend. Only TokenProxy::send produces the signed
+# wire value, so ureq/reqwest (which build requests themselves) do not fit.
+# ring avoids cmake/nasm. Trust anchors are crate data, not runtime /etc/ssl reads.
+rustls     = { version = "=0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "=1.0.10"
+# Ed25519 for detached receipt signatures. ring already arrives transitively
+# through rustls (feature `ring`), so this adds no second version and no cmake/nasm.
+ring       = "0.17"
+# Ephemeral canary read observation through Linux inotify.
+# Safe wrapper only: unsafe_code = "forbid" remains workspace-wide.
+inotify    = "0.11.5"
+# Landlock LSM enforcement through the safe `landlock` wrapper; the helper
+# process applies rules before exec.
+landlock   = "=0.4.8"
+# Seccomp user-notification and fd passing need raw syscalls; confined to
+# crates/stellwerk-task/src/sys/mod.rs.
+libc       = "0.2.189"
+
+[workspace.lints.rust]
+# Deny by default; crates opt in explicitly, unsafe stays confined to src/sys.
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = "deny"
+# Lint-policy exceptions live in crates, not here: workspace lints apply to
+# every crate at once and cannot carry a justification for one crate.

@@ -1,0 +1,22 @@
+name: spec
+
+# Specification suites for the task and gateway crates. These are ordinary
+# green gates: a failure is a regression, not the specification. Required
+# checks are configured in branch protection; this workflow is deliberately
+# absent there (ADR-0027). Do not soften a step to make it green.
+on: { push: {}, pull_request: {} }
+
+jobs:
+  spec:
+    name: spec
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - name: Install sandbox prerequisites
+        run: sudo apt-get update && sudo apt-get install -y bubblewrap python3
+      - name: Task runner specification
+        run: cargo test -p stellwerk-task --locked --no-fail-fast
+      - name: Gateway specification
+        run: cargo test -p stellwerk-gateway --locked --no-fail-fast

@@ -1,0 +1,26 @@
+[package]
+name = "xtask"
+version = "0.0.1"
+publish = false
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# No dependencies on purpose: xtask is a pattern, not a library. Enough
+# std::process::Command. Pulling external libraries in here would mean that
+# the trusted base (bridge to the AttestationGate allowlist) grows along with them.
+[dependencies]
+
+# An instrument, not a dependency. The name is intentionally loud: a feature that makes
+# the overall run red must be visible in every `cargo test` of xtask.
+[features]
+red-fixture = []
+
+# `required-features`, not `#[ignore]`: the target is not built at all, rather than
+# built and skipped — "no failure" is not passed off as "test is green".
+[[test]]
+name = "red_fixture"
+required-features = ["red-fixture"]
+
+[lints]
+workspace = true

@@ -1,0 +1,35 @@
+[package]
+name = "stellwerk-store"
+version = "0.0.1"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+stellwerk-core  = { path = "../stellwerk-core" }
+serde           = { workspace = true }
+serde_json      = { workspace = true }
+thiserror       = { workspace = true }
+rusqlite        = { workspace = true }
+tokio           = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+# Cargo does not allow combining `lints.workspace = true` with local overrides
+# in the same `[lints]`. This crate therefore declares the workspace policy
+# explicitly, plus one justified exception:
+# - The lint suggests replacing `fn .. -> impl Future<Output=..> + Send` with `async fn`.
+# - The replacement is not equivalent: `async fn` in a public trait cannot express
+#   the required auto-trait bounds. `Future: Send` is required by `tokio::spawn` in
+#   tests/concurrent.rs.
+# - The crate will not inherit future workspace-lint changes.
+[lints.rust]
+unsafe_code = "forbid"
+
+# Exception local to this crate: async traits exist only here.
+[lints.clippy]
+# priority = -1 is required: otherwise the all group overrides the targeted exception
+all = { level = "deny", priority = -1 }
+manual_async_fn = "allow"

@@ -1,0 +1,9 @@
+/target
+/verify/
+**/*.rs.bk
+.env
+.run/
+**/__pycache__/
+**/mutants.out*/
+.playwright-mcp/
+.stellwerk/

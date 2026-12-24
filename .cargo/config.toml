@@ -1,0 +1,9 @@
+# The `cargo xtask` alias — rust-lang/xtask convention. Without it, cargo looks for
+# the external binary `cargo-xtask` in PATH and does not find it, because our crate
+# lives in the workspace instead of being installed.
+#
+# Note: cargo passes everything after `xtask` to xtask. Protection against
+# command injection lives NOT here, but in xtask itself: the task name is a literal
+# in a match, the path is a constant, and extra arguments are ignored.
+[alias]
+xtask = "run --package xtask --"
