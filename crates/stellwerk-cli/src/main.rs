@@ -32,6 +32,7 @@ use stellwerk_task::receipt::{
 };
 
 mod doctor;
+mod policy_cli;
 
 const DEFAULT_MODEL: &str = "qwen4-35b-a3b-ud-q4_k_xl";
 const DEFAULT_QUANTIZATION: &str = "Q4_K_XL";
@@ -163,6 +164,11 @@ enum Commands {
         /// Create the default policy and local receipt signing key under XDG config
         #[arg(long)]
         fix: bool,
+    },
+    /// Validate, explain, or simulate the decision of a policy manifest
+    Policy {
+        #[command(subcommand)]
+        command: policy_cli::PolicyCommands,
     },
     /// Verify a receipt chain in a store or a portable bundle, offline
     Verify {
@@ -671,6 +677,7 @@ fn run_main(cli: &Cli) -> Result<(), String> {
                 return Err(reasons.join("; "));
             }
         }
+        Commands::Policy { command } => policy_cli::run(command)?,
         Commands::Verify {
             store,
             bundle,

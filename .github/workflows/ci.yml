@@ -22,6 +22,8 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
         with: { components: "rustfmt, clippy" }
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
   registry:
@@ -30,6 +32,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - run: cargo test -p stellwerk-registry --locked
 
   core:
@@ -38,6 +42,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - run: cargo test -p stellwerk-core --locked
 
   store:
@@ -46,6 +52,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - run: cargo test -p stellwerk-store --locked
 
   task:
@@ -54,6 +62,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - name: Install sandbox prerequisites
         run: sudo apt-get update && sudo apt-get install -y bubblewrap python3
       - run: cargo test -p stellwerk-task --locked --no-fail-fast
@@ -64,6 +74,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - name: Install sandbox prerequisites
         run: sudo apt-get update && sudo apt-get install -y bubblewrap python3
       - run: cargo test -p stellwerk-gateway --locked --no-fail-fast
@@ -74,6 +86,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - run: cargo test --locked -p xtask --test ledger_encoding
       - run: cargo test --locked -p stellwerk-core --test risk_level_policy
       - run: cargo test --locked -p stellwerk-gateway --test permission --test gate --test gate_ask
@@ -100,6 +114,8 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - run: cargo test --locked -p stellwerk-registry --test repo_hygiene
 
   history:

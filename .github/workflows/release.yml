@@ -17,6 +17,8 @@ jobs:
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
         with: { components: "rustfmt, clippy" }
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - uses: extractions/setup-just@v2
       - name: Install sandbox prerequisites
         run: sudo apt-get update && sudo apt-get install -y bubblewrap python3
@@ -46,6 +48,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: ${{ matrix.target }}
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - name: Install musl C toolchain
         if: endsWith(matrix.target, '-linux-musl')
         run: |

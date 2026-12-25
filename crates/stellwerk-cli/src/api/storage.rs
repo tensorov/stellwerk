@@ -356,3 +356,29 @@ pub fn list_workspaces(path: &Path) -> Result<Vec<(String, u64)>, String> {
     }
     Ok(workspaces)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn unwritable_db() -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "stellwerk-storage-unwritable-{}-{}",
+            std::process::id(),
+            now()
+        ));
+        std::fs::create_dir_all(&root).expect("temp dir");
+        root.join("missing").join("db.sqlite")
+    }
+
+    #[test]
+    fn storage_helpers_propagate_open_failures() {
+        let path = unwritable_db();
+        let response = Response::empty(200);
+        assert!(save_response(&path, "key", &response).is_err());
+        assert!(release(&path, "key").is_err());
+        assert!(ping(&path).is_err());
+        assert!(list_workspaces(&path).is_err());
+    }
+}

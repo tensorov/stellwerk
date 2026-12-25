@@ -210,9 +210,12 @@ pub enum TaskStatus {
     /// A human explicitly rejected the presented evidence. Refutation is a
     /// decision, not an absence of confirmation.
     Refuted,
-    /// Cancelled by explicit decision. Do not confuse with `Failed`: cancellation is not a verdict on
-    /// run quality.
+    /// Cancelled by operator or system decision. Do not confuse with `Failed`: cancellation is not
+    /// a verdict on run quality.
     Cancelled,
+    /// Cancelled by the user. Distinct from operator cancellation (`Cancelled`), failed execution
+    /// (`Failed`), and rejection of submitted evidence (`Refuted`).
+    Rejected,
     /// Closed successfully.
     Done,
     /// Failed.
@@ -235,7 +238,8 @@ impl TaskStatus {
             | (TaskStatus::Failed, _)
             | (TaskStatus::HumanValidated, _)
             | (TaskStatus::Refuted, _)
-            | (TaskStatus::Cancelled, _) => false,
+            | (TaskStatus::Cancelled, _)
+            | (TaskStatus::Rejected, _) => false,
 
             // Self-transition is forbidden.
             (s, next) if s == next => false,
@@ -272,6 +276,16 @@ impl TaskStatus {
             | (TaskStatus::AwaitingHumanValidation, TaskStatus::Cancelled)
             | (TaskStatus::Blocked, TaskStatus::Cancelled) => true,
 
+            // The user may cancel from any active state, but not from submitted evidence.
+            (TaskStatus::Draft, TaskStatus::Rejected)
+            | (TaskStatus::Planned, TaskStatus::Rejected)
+            | (TaskStatus::Reviewed, TaskStatus::Rejected)
+            | (TaskStatus::Delegated, TaskStatus::Rejected)
+            | (TaskStatus::Running, TaskStatus::Rejected)
+            | (TaskStatus::Suspended, TaskStatus::Rejected)
+            | (TaskStatus::AwaitingHumanValidation, TaskStatus::Rejected)
+            | (TaskStatus::Blocked, TaskStatus::Rejected) => true,
+
             // Refuted is decided from submitted evidence, not from the run.
             (TaskStatus::EvidenceSubmitted, TaskStatus::Refuted) => true,
 
@@ -303,8 +317,8 @@ impl TaskStatus {
         }
     }
 
-    /// Whether the status is terminal. `HumanValidated`, `Refuted`, and `Cancelled` are
-    /// explicit lifecycle ends, not intermediate states.
+    /// Whether the status is terminal. `HumanValidated`, `Refuted`, `Cancelled`, and
+    /// `Rejected` are explicit lifecycle ends, not intermediate states.
     pub fn is_terminal(self) -> bool {
         matches!(
             self,
@@ -313,6 +327,7 @@ impl TaskStatus {
                 | TaskStatus::HumanValidated
                 | TaskStatus::Refuted
                 | TaskStatus::Cancelled
+                | TaskStatus::Rejected
         )
     }
 }

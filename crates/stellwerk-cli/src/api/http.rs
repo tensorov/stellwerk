@@ -424,3 +424,334 @@ pub fn reason(status: u16) -> &'static str {
         _ => "Response",
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    fn socket_pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let client = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+        let (server, _) = listener.accept().expect("accept");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        (client, server)
+    }
+
+    fn parse(raw: &[u8]) -> Result<Option<Request>, HttpError> {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let mut writer = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+        let (server, _) = listener.accept().expect("accept");
+        writer.write_all(raw).expect("write");
+        writer
+            .shutdown(std::net::Shutdown::Write)
+            .expect("shutdown");
+        let mut reader = BufReader::new(server);
+        read_request(&mut reader)
+    }
+
+    #[test]
+    fn response_write_enforces_framing_and_default_headers() {
+        let (mut client, mut server) = socket_pair();
+        let mut response = Response::text(201, "text/plain", "hello".to_owned());
+        response
+            .headers
+            .insert("Content-Length".to_owned(), "999".to_owned());
+        response
+            .headers
+            .insert("Connection".to_owned(), "keep-alive".to_owned());
+        response
+            .headers
+            .insert("Transfer-Encoding".to_owned(), "chunked".to_owned());
+        response.set_header("Cache-Control", "private");
+        response.set_header("X-Content-Type-Options", "nosniff");
+        response.write_to(&mut server).expect("write");
+        drop(server);
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).expect("read");
+        let text = String::from_utf8(raw).expect("utf8");
+        assert!(text.starts_with("HTTP/1.1 201 Created\r\n"), "{text}");
+        assert!(text.contains("content-type: text/plain\r\n"), "{text}");
+        assert!(text.contains("Content-Length: 5\r\n"), "{text}");
+        assert!(!text.contains("999"), "{text}");
+        assert!(!text.contains("keep-alive"), "{text}");
+        assert!(!text.contains("chunked"), "{text}");
+        assert_eq!(text.matches("cache-control:").count(), 1, "{text}");
+        assert_eq!(text.matches("x-content-type-options:").count(), 1, "{text}");
+        assert!(text.ends_with("\r\n\r\nhello"), "{text}");
+
+        let (mut client, mut server) = socket_pair();
+        Response::empty(204).write_to(&mut server).expect("write");
+        drop(server);
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).expect("read");
+        let text = String::from_utf8(raw).expect("utf8");
+        assert!(text.starts_with("HTTP/1.1 204 No Content\r\n"), "{text}");
+        assert!(
+            !text.to_ascii_lowercase().contains("content-type:"),
+            "{text}"
+        );
+        assert!(text.contains("Cache-Control: no-store\r\n"), "{text}");
+        assert!(
+            text.contains("X-Content-Type-Options: nosniff\r\n"),
+            "{text}"
+        );
+
+        let (mut client, mut server) = socket_pair();
+        let mut response = Response::empty(200);
+        response.body = b"raw".to_vec();
+        response.write_to(&mut server).expect("write");
+        drop(server);
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).expect("read");
+        let text = String::from_utf8(raw).expect("utf8");
+        assert!(
+            text.contains("Content-Type: application/octet-stream\r\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn status_reason_covers_every_defined_status() {
+        let cases = [
+            (200, "OK"),
+            (201, "Created"),
+            (202, "Accepted"),
+            (204, "No Content"),
+            (304, "Not Modified"),
+            (400, "Bad Request"),
+            (401, "Unauthorized"),
+            (403, "Forbidden"),
+            (404, "Not Found"),
+            (405, "Method Not Allowed"),
+            (409, "Conflict"),
+            (410, "Gone"),
+            (412, "Precondition Failed"),
+            (413, "Payload Too Large"),
+            (415, "Unsupported Media Type"),
+            (422, "Unprocessable Entity"),
+            (428, "Precondition Required"),
+            (429, "Too Many Requests"),
+            (431, "Request Header Fields Too Large"),
+            (500, "Internal Server Error"),
+            (501, "Not Implemented"),
+            (503, "Service Unavailable"),
+            (505, "HTTP Version Not Supported"),
+            (418, "Response"),
+        ];
+        for (status, expected) in cases {
+            assert_eq!(reason(status), expected, "status {status}");
+        }
+    }
+
+    #[test]
+    fn token_and_percent_decoding_cover_boundaries() {
+        assert!(valid_token("GET"));
+        assert!(valid_token("Az09!#$%&'*+-.^_`|~"));
+        assert!(!valid_token(""));
+        assert!(!valid_token("bad token"));
+        assert!(!valid_token("bad@token"));
+        assert!(!valid_token("bad/token"));
+
+        assert_eq!(percent_decode("a%20b", false).expect("decode"), "a b");
+        assert_eq!(percent_decode("a+b", false).expect("decode"), "a+b");
+        assert_eq!(percent_decode("a+b", true).expect("decode"), "a b");
+        assert_eq!(
+            percent_decode("x%30%39%61%62%63%64%65%66%41%42%43%44%45%46", true).expect("decode"),
+            "x09abcdefABCDEF"
+        );
+        assert_eq!(percent_decode("%C3%A9", false).expect("decode"), "é");
+        assert_eq!(percent_decode("%7F", false).expect("decode"), "\u{7f}");
+        assert!(percent_decode("%", false).is_err());
+        assert!(percent_decode("%4", false).is_err());
+        assert!(percent_decode("%GG", false).is_err());
+        assert!(percent_decode("%80", false).is_err());
+
+        assert_eq!(hex(b'0'), Some(0));
+        assert_eq!(hex(b'9'), Some(9));
+        assert_eq!(hex(b'a'), Some(10));
+        assert_eq!(hex(b'f'), Some(15));
+        assert_eq!(hex(b'A'), Some(10));
+        assert_eq!(hex(b'F'), Some(15));
+        assert_eq!(hex(b'g'), None);
+        assert_eq!(hex(b'G'), None);
+        assert_eq!(hex(b'/'), None);
+    }
+
+    #[test]
+    fn request_parser_handles_queries_limits_and_malformed_input() {
+        let request =
+            parse(b"GET /a%2Fb?x=1+2&empty=&flag&pct=%41 HTTP/1.1\r\nHost: example\r\n\r\n")
+                .expect("parse")
+                .expect("request");
+        assert_eq!(request.path, "/a/b");
+        assert_eq!(
+            request.query,
+            vec![
+                ("x".to_owned(), "1 2".to_owned()),
+                ("empty".to_owned(), String::new()),
+                ("flag".to_owned(), String::new()),
+                ("pct".to_owned(), "A".to_owned()),
+            ]
+        );
+        let empty_query = parse(b"GET /v1/meta? HTTP/1.1\r\nHost: example\r\n\r\n")
+            .expect("parse")
+            .expect("request");
+        assert!(empty_query.query.is_empty());
+        let exact_body = vec![b'x'; MAX_BODY];
+        let exact_header =
+            format!("GET / HTTP/1.1\r\nHost: example\r\nContent-Length: {MAX_BODY}\r\n\r\n");
+        let mut exact = exact_header.into_bytes();
+        exact.extend_from_slice(&exact_body);
+        assert_eq!(
+            parse(&exact)
+                .expect("exact body size is accepted")
+                .expect("request")
+                .body
+                .len(),
+            MAX_BODY
+        );
+        let over = format!(
+            "GET / HTTP/1.1\r\nHost: example\r\nContent-Length: {}\r\n\r\n",
+            MAX_BODY + 1
+        );
+        assert_eq!(
+            parse(over.as_bytes()).expect_err("oversized body").status,
+            413
+        );
+        let custom =
+            parse(b"GET /v1/meta HTTP/1.1\r\nHost: example\r\nX-Test: one\r\nX-Test: two\r\n\r\n")
+                .expect("parse")
+                .expect("request");
+        assert_eq!(
+            custom.headers.get("x-test").map(String::as_str),
+            Some("one, two")
+        );
+
+        for raw in [
+            b"GET / HTTP/1.1\r\nHost: one\r\nHost: two\r\n\r\n".as_slice(),
+            b"GET / HTTP/1.1\r\nHost: example\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n",
+            b"GET / HTTP/1.1\r\nHost: example\r\nTransfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n",
+        ] {
+            assert_eq!(parse(raw).expect_err("duplicate framing header").status, 400);
+        }
+        assert_eq!(
+            parse(b"GET / HTTP/1.1\r\nHost: example\r\nX-Tab:\tstill-ok\r\n\r\n")
+                .expect("tab")
+                .expect("request")
+                .headers
+                .get("x-tab")
+                .map(String::as_str),
+            Some("still-ok")
+        );
+        assert_eq!(
+            parse(b"GET / HTTP/1.1\r\nHost: example\r\nX-Del: a\x7fb\r\n\r\n")
+                .expect_err("del")
+                .status,
+            400
+        );
+        assert_eq!(
+            parse(b"GET /?a%20b=1 HTTP/1.1\r\nHost: example\r\nContent-Length: 0\r\n\r\n")
+                .expect("zero body")
+                .expect("request")
+                .query,
+            vec![("a b".to_owned(), "1".to_owned())]
+        );
+        assert_eq!(
+            parse(b"GET / HTTP/1.0\r\nHost: example\r\n\r\n")
+                .expect_err("version")
+                .status,
+            505
+        );
+        assert_eq!(
+            parse(b"GET relative HTTP/1.1\r\nHost: example\r\n\r\n")
+                .expect_err("origin")
+                .status,
+            400
+        );
+        assert_eq!(
+            parse(b"GET / HTTP/1.1\r\nHost: one\r\nHost: two\r\n\r\n")
+                .expect_err("duplicate host")
+                .status,
+            400
+        );
+        assert_eq!(
+            parse(b"GET / HTTP/1.1\r\nHost: example\r\nContent-Length: one\r\n\r\n")
+                .expect_err("content length")
+                .status,
+            400
+        );
+        assert_eq!(
+            parse(b"GET / HTTP/1.1\r\nHost: example\r\nX-Bad: a\x01b\r\n\r\n")
+                .expect_err("control")
+                .status,
+            400
+        );
+        assert_eq!(
+            parse(b"GET / HTTP/1.1\r\nHost: example\r\nContent-Length: 1048577\r\n\r\n")
+                .expect_err("too large")
+                .status,
+            413
+        );
+        assert_eq!(
+            parse(b"GET / HTTP/1.1\r\nHost: example\r\nContent-Length: 1048576\r\n\r\n")
+                .expect_err("truncated")
+                .status,
+            400
+        );
+
+        let mut exactly_headers = b"GET / HTTP/1.1\r\nHost: example\r\n".to_vec();
+        for index in 0..63 {
+            exactly_headers.extend_from_slice(format!("X-{index}: value\r\n").as_bytes());
+        }
+        exactly_headers.extend_from_slice(b"\r\n");
+        assert!(parse(&exactly_headers)
+            .expect("64 headers allowed")
+            .is_some());
+        let mut too_many = b"GET / HTTP/1.1\r\nHost: example\r\n".to_vec();
+        for index in 0..64 {
+            too_many.extend_from_slice(format!("X-{index}: value\r\n").as_bytes());
+        }
+        too_many.extend_from_slice(b"\r\n");
+        assert_eq!(parse(&too_many).expect_err("65 headers").status, 431);
+
+        let build_at_limit = |extra: usize| {
+            let mut raw = b"GET / HTTP/1.1\r\nHost: example\r\n".to_vec();
+            let mut total = b"Host: example\r\n".len();
+            for index in 0..5 {
+                let name = format!("X-Limit-{index}: ");
+                let target = if index < 4 {
+                    6500
+                } else {
+                    MAX_HEADER_BYTES - 2 - total + extra
+                };
+                let value_len = target - name.len() - 2;
+                raw.extend_from_slice(name.as_bytes());
+                raw.extend(std::iter::repeat_n(b'a', value_len));
+                raw.extend_from_slice(b"\r\n");
+                total += target;
+            }
+            raw.extend_from_slice(b"\r\n");
+            raw
+        };
+        let exact_bytes = build_at_limit(0);
+        assert!(parse(&exact_bytes).expect("exact header bytes").is_some());
+        let over_bytes = build_at_limit(1);
+        assert_eq!(
+            parse(&over_bytes).expect_err("over header bytes").status,
+            431
+        );
+
+        let mut exact_line = vec![b'G'; (MAX_LINE + 2) - 1];
+        exact_line.push(b'\n');
+        let result = parse(&exact_line);
+        assert_eq!(result.expect_err("missing target").status, 400);
+        let mut too_long = vec![b'G'; MAX_LINE + 2];
+        too_long.push(b'\n');
+        assert_eq!(parse(&too_long).expect_err("long line").status, 431);
+    }
+}

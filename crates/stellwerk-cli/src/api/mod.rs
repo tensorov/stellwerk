@@ -2387,3 +2387,390 @@ pub fn serve(
     server.wait();
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Read;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Duration;
+
+    fn request(target: &str, headers: &[(&str, &str)], body: &[u8]) -> Request {
+        Request {
+            method: "GET".to_owned(),
+            target: target.to_owned(),
+            path: target.split('?').next().unwrap_or(target).to_owned(),
+            query: target
+                .split_once('?')
+                .map(|(_, raw)| {
+                    raw.split('&')
+                        .filter_map(|pair| pair.split_once('='))
+                        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            headers: headers
+                .iter()
+                .map(|(key, value)| (key.to_ascii_lowercase(), value.to_string()))
+                .collect(),
+            body: body.to_vec(),
+        }
+    }
+
+    #[test]
+    fn segments_and_idempotency_rules_are_strict() {
+        assert_eq!(segments("/v1/healthz"), vec!["v1", "healthz"]);
+        assert_eq!(segments("//v1//meta/"), vec!["v1", "meta"]);
+        assert!(segments("/").is_empty());
+        assert!(segments("").is_empty());
+        assert!(!requires_idempotency("GET", &["v1", "meta"]));
+        assert!(!requires_idempotency("GET", &["v1", "workspaces"]));
+        assert!(!requires_idempotency(
+            "POST",
+            &["v1", "policies", "evaluate"]
+        ));
+        assert!(!requires_idempotency(
+            "POST",
+            &["v1", "policies", "explain"]
+        ));
+        assert!(!requires_idempotency("POST", &["v1", "receipts", "verify"]));
+        assert!(requires_idempotency(
+            "POST",
+            &["v1", "workspaces", "ws", "runs"]
+        ));
+        assert!(requires_idempotency(
+            "PUT",
+            &["v1", "modules", "lint", "lock-entry"]
+        ));
+        assert!(requires_idempotency(
+            "PATCH",
+            &["v1", "policies", "evaluate"]
+        ));
+        assert!(requires_idempotency(
+            "DELETE",
+            &["v1", "fleet", "tasks", "t", "approval-route"]
+        ));
+    }
+
+    #[test]
+    fn pagination_cursor_and_body_parsers_cover_limits() {
+        let defaults = request("/v1/workspaces", &[], b"");
+        assert_eq!(limit_cursor(&defaults).expect("default cursor"), (50, 0));
+        let explicit = request("/v1/workspaces?limit=2&cursor=1", &[], b"");
+        assert_eq!(limit_cursor(&explicit).expect("explicit cursor"), (2, 1));
+        for target in [
+            "/x?limit=0",
+            "/x?limit=201",
+            "/x?limit=nope",
+            "/x?cursor=nope",
+            "/x?cursor=-1",
+        ] {
+            assert!(
+                limit_cursor(&request(target, &[], b"")).is_err(),
+                "{target}"
+            );
+        }
+
+        let first = paginate(&request("/x?limit=2", &[], b""), vec![1, 2, 3]).expect("page");
+        assert_eq!(first["items"], json!([1, 2]));
+        assert_eq!(first["next_cursor"], json!("2"));
+        let second =
+            paginate(&request("/x?limit=2&cursor=2", &[], b""), vec![1, 2, 3]).expect("last page");
+        assert_eq!(second["items"], json!([3]));
+        assert_eq!(second["next_cursor"], Value::Null);
+        let exact = paginate(&request("/x?limit=3", &[], b""), vec![1, 2, 3]).expect("exact");
+        assert_eq!(exact["items"], json!([1, 2, 3]));
+        assert_eq!(exact["next_cursor"], Value::Null);
+
+        let stream = request("/x?after_seq=4", &[("Last-Event-ID", "7")], b"");
+        assert_eq!(stream_cursor(&stream, "after_seq").expect("header"), 7);
+        let query = request("/x?after_seq=4", &[], b"");
+        assert_eq!(stream_cursor(&query, "after_seq").expect("query"), 4);
+        let none = request("/x", &[], b"");
+        assert_eq!(stream_cursor(&none, "after_seq").expect("none"), 0);
+        assert!(stream_cursor(&request("/x?after_seq=no", &[], b""), "after_seq").is_err());
+        assert!(
+            stream_cursor(&request("/x", &[("Last-Event-ID", "no")], b""), "after_seq").is_err()
+        );
+
+        let json_request = request(
+            "/x",
+            &[("Content-Type", "application/json; charset=utf-8")],
+            br#"{"a":1}"#,
+        );
+        let parsed: Value = parse_body(&json_request).expect("json");
+        assert_eq!(parsed["a"], 1);
+        let vendor = request(
+            "/x",
+            &[("Content-Type", "application/vnd.stellwerk+json")],
+            br#"{"a":2}"#,
+        );
+        let parsed: Value = parse_body(&vendor).expect("vendor json");
+        assert_eq!(parsed["a"], 2);
+        assert_eq!(
+            parse_body::<Value>(&request(
+                "/x",
+                &[("Content-Type", "text/plain")],
+                br#"{"a":1}"#,
+            ))
+            .expect_err("media type")
+            .status,
+            415
+        );
+        assert_eq!(
+            parse_body::<Value>(&request(
+                "/x",
+                &[("Content-Type", "application/json")],
+                br#"not json"#,
+            ))
+            .expect_err("bad json")
+            .status,
+            400
+        );
+        let at_limit = vec![b' '; JSON_LIMIT];
+        assert_eq!(
+            parse_body::<Value>(&request(
+                "/x",
+                &[("Content-Type", "application/json")],
+                &at_limit,
+            ))
+            .expect_err("at limit")
+            .status,
+            400
+        );
+        let over_limit = vec![b' '; JSON_LIMIT + 1];
+        assert_eq!(
+            parse_body::<Value>(&request(
+                "/x",
+                &[("Content-Type", "application/json")],
+                &over_limit,
+            ))
+            .expect_err("over limit")
+            .status,
+            413
+        );
+    }
+
+    #[test]
+    fn risk_and_policy_names_parse_every_named_variant() {
+        for risk in ["R0", "R1", "R2", "R3", "R4", "R5", "unclassified"] {
+            assert!(parse_tool_risk(risk).is_ok(), "{risk}");
+        }
+        assert_eq!(
+            parse_tool_risk("unknown").expect_err("risk").code,
+            "invalid_risk"
+        );
+        for caller in [
+            "L0Local",
+            "L0",
+            "l0_local",
+            "L1SharedRead",
+            "L1",
+            "l1_shared_read",
+            "L2Contributor",
+            "L2",
+            "l2_contributor",
+            "L3Maintainer",
+            "L3",
+            "l3_maintainer",
+            "L4Admin",
+            "L4",
+            "l4_admin",
+            "L5Owner",
+            "L5",
+            "l5_owner",
+        ] {
+            assert!(parse_policy_level(caller).is_ok(), "{caller}");
+        }
+        assert_eq!(
+            parse_policy_level("owner").expect_err("caller").code,
+            "invalid_caller"
+        );
+    }
+
+    #[test]
+    fn etags_and_time_are_not_placeholders() {
+        let expected = sha256_hex(b"approval-route\ntask-1\nalice");
+        assert_eq!(
+            approval_route_etag("task-1", "alice"),
+            format!("\"{expected}\"")
+        );
+        let serialized = serde_json::to_vec("value").expect("serialize");
+        let expected = sha256_hex(&serialized);
+        assert_eq!(representation_etag(&"value"), format!("\"{expected}\""));
+        assert!(now_unix() > 1_700_000_000);
+    }
+
+    #[test]
+    fn registry_errors_map_to_distinct_http_errors() {
+        let cases = [
+            (
+                crate::run_registry::RegistryError::NotFound("x".to_owned()),
+                404,
+                "not_found",
+            ),
+            (
+                crate::run_registry::RegistryError::NoLog("x".to_owned()),
+                404,
+                "not_found",
+            ),
+            (
+                crate::run_registry::RegistryError::Invalid("x".to_owned()),
+                404,
+                "not_found",
+            ),
+            (
+                crate::run_registry::RegistryError::Unavailable("x".to_owned()),
+                500,
+                "internal_error",
+            ),
+        ];
+        for (error, status, code) in cases {
+            let mapped = registry_err(error);
+            assert_eq!((mapped.status, mapped.code), (status, code));
+        }
+    }
+
+    #[test]
+    fn stream_helpers_write_the_wire_protocol() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let mut client = TcpStream::connect(listener.local_addr().expect("addr")).expect("connect");
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .expect("timeout");
+        let (mut server, _) = listener.accept().expect("accept");
+        write_stream_headers(&mut server).expect("headers");
+        write_heartbeat(&mut server).expect("heartbeat");
+        write_sse(&mut server, "log", 7, &json!({"x":1})).expect("sse");
+        drop(server);
+        let mut raw = Vec::new();
+        client.read_to_end(&mut raw).expect("read");
+        assert_eq!(
+            String::from_utf8(raw).expect("utf8"),
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache, no-store\r\nX-Accel-Buffering: no\r\nConnection: close\r\n\r\n: keepalive\n\nid: 7\nevent: log\ndata: {\"x\":1}\n\n"
+        );
+    }
+
+    #[test]
+    fn public_run_serializes_all_fields() {
+        let record = crate::run_registry::RunRecord {
+            run_id: crate::run_registry::RunId::parse("r-1").expect("run id"),
+            task_id: "task-1".to_owned(),
+            pid: Some(11),
+            pgid: Some(12),
+            pid_start_ticks: Some(13),
+            state: crate::run_registry::RunState::Exited,
+            cleanup: crate::run_registry::CleanupState::Done,
+            paths: crate::run_registry::RunPaths {
+                run_root: PathBuf::from("/tmp/run"),
+                workspace: PathBuf::from("/tmp/workspace"),
+                tmp: PathBuf::from("/tmp/tmp"),
+                socket_dir: PathBuf::from("/tmp/socket"),
+                receipt_store: PathBuf::from("/tmp/receipts"),
+                ledger: PathBuf::from("/tmp/ledger"),
+                log: PathBuf::from("/tmp/log"),
+            },
+            sandbox: "bubblewrap".to_owned(),
+            started_at: "start".to_owned(),
+            cancel_requested_at: Some("cancel".to_owned()),
+            finished_at: Some("finish".to_owned()),
+            exit_code: Some(0),
+            detail: Some("detail".to_owned()),
+        };
+        let value = public_run(&record);
+        assert_eq!(value["run_id"], "r-1");
+        assert_eq!(value["task_id"], "task-1");
+        assert_eq!(value["state"], "Exited");
+        assert_eq!(value["sandbox"], "bubblewrap");
+        assert_eq!(value["exit_code"], 0);
+        assert_eq!(value["detail"], "detail");
+    }
+
+    #[test]
+    fn preconditions_member_json_and_enrollment_errors_are_explicit() {
+        let listed = request("/x", &[("If-None-Match", "\"other\", \"current\"")], b"");
+        assert_eq!(
+            if_none_match_blocks(&listed, Some("\"current\""))
+                .expect_err("matching list")
+                .status,
+            412
+        );
+        assert!(if_none_match_blocks(&listed, Some("\"unrelated\"")).is_ok());
+        assert!(if_none_match_blocks(&listed, None).is_ok());
+        let star = request("/x", &[("If-None-Match", "*")], b"");
+        assert_eq!(
+            if_none_match_blocks(&star, Some("\"current\""))
+                .expect_err("star existing")
+                .status,
+            412
+        );
+        assert!(if_none_match_blocks(&star, None).is_ok());
+        assert!(if_none_match_blocks(&request("/x", &[], b""), Some("\"current\"")).is_ok());
+
+        let record = stellwerk_task::fleet::EnrollmentRecord {
+            member_id: "m-1".to_owned(),
+            identity: "worker".to_owned(),
+            capabilities: std::collections::BTreeSet::from(["build".to_owned()]),
+            public_key: "00".repeat(32),
+            expires_at_unix: 42,
+        };
+        let member = EnrolledMember {
+            record,
+            signature: "sig".to_owned(),
+        };
+        let value = member_json(&member);
+        assert_eq!(value["member_id"], "m-1");
+        assert_eq!(value["identity"], "worker");
+        assert_eq!(value["capabilities"], json!(["build"]));
+        assert_eq!(value["public_key"], "00".repeat(32));
+        assert_eq!(value["signature"], "sig");
+        assert_eq!(value["expires_at_unix"], 42);
+
+        assert_eq!(
+            enroll_error(EnrollmentError::Store("UNIQUE constraint".to_owned())).status,
+            409
+        );
+        assert_eq!(
+            enroll_error(EnrollmentError::Store("disk full".to_owned())).status,
+            500
+        );
+        assert_eq!(enroll_error(EnrollmentError::Unsigned).status, 422);
+    }
+
+    #[test]
+    fn token_loader_reads_trimmed_env_and_file_and_rejects_invalid_values() {
+        let variable = format!("STELLWERK_TEST_TOKEN_{}", std::process::id());
+        let root = std::env::temp_dir().join(format!(
+            "stellwerk-token-test-{}-{}",
+            std::process::id(),
+            now_unix()
+        ));
+        std::fs::create_dir_all(&root).expect("dir");
+        let valid = root.join("valid-token");
+        std::fs::write(&valid, b"file-token\r\n").expect("write");
+        let check = |value: &str| {
+            std::env::set_var(&variable, value);
+            load_token_from_env_or_file(None, &variable)
+        };
+        assert_eq!(check("env-token\n").expect("env"), b"env-token");
+        assert!(check("").is_err());
+        assert!(check("has space").is_err());
+        assert!(check("has\u{0001}control").is_err());
+        std::env::remove_var(&variable);
+        assert_eq!(
+            load_token_from_env_or_file(Some(&valid), &variable).expect("file"),
+            b"file-token"
+        );
+        let empty_file = root.join("empty-token");
+        std::fs::write(&empty_file, b"\r\n").expect("write empty");
+        assert!(load_token_from_env_or_file(Some(&empty_file), &variable).is_err());
+        let spaced_file = root.join("spaced-token");
+        std::fs::write(&spaced_file, b"file token").expect("write spaced");
+        assert!(load_token_from_env_or_file(Some(&spaced_file), &variable).is_err());
+        assert!(load_token_from_env_or_file(None, &variable).is_err());
+        std::env::set_var(&variable, "env-token");
+        assert!(load_token_from_env_or_file(Some(&valid), &variable).is_err());
+        std::env::remove_var(&variable);
+        let _ = std::fs::remove_dir_all(root);
+    }
+}

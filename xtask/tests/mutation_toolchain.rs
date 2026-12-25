@@ -22,6 +22,17 @@ fn mutation_path_pins_nightly_explicitly() {
     );
 }
 
+/// Mutation builds do not need debug symbols: every mutant is rebuilt and
+/// relinked, so debug info costs time and disk on every incremental build.
+#[test]
+fn mutation_builds_disable_debug_info() {
+    let env = xtask::mutation_env();
+    assert!(
+        env.contains(&("CARGO_PROFILE_TEST_DEBUG", "0")),
+        "mutation path does not disable test debug info: {env:?}"
+    );
+}
+
 /// The overall path of the gate does not receive RUSTUP_TOOLCHAIN: only mutation remains.
 #[test]
 fn gate_path_does_not_pin_nightly() {

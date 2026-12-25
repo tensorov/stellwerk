@@ -46,6 +46,7 @@ landlock   = "=0.4.8"
 # Seccomp user-notification and fd passing need raw syscalls; confined to
 # crates/stellwerk-task/src/sys/mod.rs.
 libc       = "0.2.189"
+criterion  = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 
 [workspace.lints.rust]
 # Deny by default; crates opt in explicitly, unsafe stays confined to src/sys.

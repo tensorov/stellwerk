@@ -45,6 +45,11 @@ fn mutation_yaml() -> String {
         .expect("read .github/workflows/mutation.yml")
 }
 
+fn release_yaml() -> String {
+    fs::read_to_string(workspace_root().join(".github/workflows/release.yml"))
+        .expect("read .github/workflows/release.yml")
+}
+
 fn toolchain_toml() -> String {
     fs::read_to_string(workspace_root().join("rust-toolchain.toml"))
         .expect("read rust-toolchain.toml")
@@ -251,6 +256,21 @@ fn root_toolchain_pins_one_stable_toolchain() {
         toml.contains("channel = \"1.99.0\""),
         "rust-toolchain.toml must pin the single toolchain 1.99.0:\n{toml}"
     );
+}
+
+#[test]
+fn compiling_workflows_use_kache() {
+    for (name, yaml) in [
+        ("ci.yml", ci_yaml()),
+        ("spec.yml", spec_yaml()),
+        ("mutation.yml", mutation_yaml()),
+        ("release.yml", release_yaml()),
+    ] {
+        assert!(
+            yaml.contains("uses: kunobi-ninja/kache-action@v1"),
+            "{name} must use the kache build cache:\n{yaml}"
+        );
+    }
 }
 
 #[test]

@@ -184,10 +184,10 @@ async fn the_full_chain_ends_in_awaiting_human_validation() {
 }
 
 #[test]
-fn cancel_and_logs_name_the_n2_capability_and_exit_nonzero() {
+fn cancel_and_logs_report_a_missing_task_instead_of_a_stub() {
     let bin = env!("CARGO_BIN_EXE_stellwerk-task");
     for command in ["cancel", "logs"] {
-        let db = unique_temp_path("stub-db", "db");
+        let db = unique_temp_path("missing-task-db", "db");
         let output = Command::new(bin)
             .arg("task")
             .arg(command)
@@ -198,21 +198,20 @@ fn cancel_and_logs_name_the_n2_capability_and_exit_nonzero() {
         assert_eq!(
             output.status.code(),
             Some(1),
-            "{command} must exit non-zero"
+            "{command} must exit 1 for a missing task"
         );
         assert!(
             output.stdout.is_empty(),
             "{command} must not print to stdout"
         );
-        let expected = format!("not implemented: {command} (N2+)");
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains(&expected),
-            "{command}: missing `{expected}` in stderr: {stderr}"
+            stderr.contains("not found"),
+            "{command}: missing `not found` in stderr: {stderr}"
         );
         assert!(
-            !stderr.contains("Done"),
-            "{command}: must not claim Done: {stderr}"
+            !stderr.contains("not implemented"),
+            "{command}: must no longer be a stub: {stderr}"
         );
         let _ = std::fs::remove_file(&db);
     }

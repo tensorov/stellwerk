@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use clap::{Parser, Subcommand};
-use stellwerk_core::contract::Event;
+use stellwerk_core::contract::{Event, EventRisk, EventSource, TaskStatus};
 use stellwerk_store::{EventStore, SqliteStore, StoreError, TaskStore};
 
 use crate::approval::Decision;
@@ -40,7 +40,7 @@ pub enum TaskCommands {
         /// Task identifier
         id: String,
     },
-    /// Stop a task (transition to Suspended)
+    /// Cancel a task as the user (terminal status Rejected)
     Cancel {
         /// Task identifier
         id: String,
@@ -165,8 +165,12 @@ fn run_with(cli: Cli, out: &mut dyn Write, err: &mut dyn Write) -> i32 {
                 Ok(Some(_)) => watch_events(&store, &id, out, err).await,
                 Err(e) => fail(err, &format!("error: store: {e}")),
             },
-            TaskCommands::Cancel { .. } => stub("cancel", "N2+", err),
-            TaskCommands::Logs { .. } => stub("logs", "N2+", err),
+            TaskCommands::Cancel { id } => cancel_task(&store, &id, out, err).await,
+            TaskCommands::Logs { id } => match store.get(&id).await {
+                Ok(None) => fail(err, &format!("error: not found: {id}")),
+                Ok(Some(_)) => log_events(&store, &id, out, err).await,
+                Err(e) => fail(err, &format!("error: store: {e}")),
+            },
         }
     })
 }
@@ -243,6 +247,105 @@ async fn resolve_approval(
     }
 }
 
+/// Cancel a task as the user. The transition is conditional, so a concurrent
+/// writer cannot be silently overwritten, and the terminal state is `Rejected`
+/// rather than operator cancellation (`Cancelled`).
+async fn cancel_task(
+    store: &SqliteStore,
+    id: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    let workspace = match store.get(id).await {
+        Ok(None) => return fail(err, &format!("error: not found: {id}")),
+        Ok(Some(spec)) => spec.workspace_ref,
+        Err(e) => return fail(err, &format!("error: store: {e}")),
+    };
+    let current = match store.status_of(id).await {
+        Ok(None) => return fail(err, &format!("error: not found: {id}")),
+        Ok(Some(status)) => status,
+        Err(e) => return fail(err, &format!("error: store: {e}")),
+    };
+    if !current.can_transition_to(TaskStatus::Rejected) {
+        return fail(
+            err,
+            &format!("error: illegal transition {current:?} -> Rejected"),
+        );
+    }
+    match store
+        .compare_and_set_status(id, current, TaskStatus::Rejected)
+        .await
+    {
+        Ok(true) => {}
+        Ok(false) => {
+            return fail(
+                err,
+                &format!("error: state conflict: expected {current:?}, refused to set Rejected"),
+            )
+        }
+        Err(e) => return fail(err, &format!("error: store: {e}")),
+    }
+
+    let mut payload = std::collections::BTreeMap::new();
+    payload.insert("task_id".to_owned(), id.to_owned());
+    payload.insert("status".to_owned(), "Rejected".to_owned());
+    payload.insert("previous_status".to_owned(), format!("{current:?}"));
+    let event = Event {
+        id: format!("{id}-task-rejected"),
+        source: EventSource::Manual,
+        event_type: "task.rejected".to_owned(),
+        actor: "user".to_owned(),
+        workspace: Some(workspace),
+        risk: EventRisk::NotApplicable,
+        payload,
+        ts: crate::events::now_rfc3339(),
+    };
+    if let Err(e) = store.append(event).await {
+        return fail(
+            err,
+            &format!("error: task status is Rejected but journal event failed: {e}"),
+        );
+    }
+    emit(out, &format!("cancelled {id}"));
+    0
+}
+
+/// Detailed journal view: compact watch fields followed by sorted payload
+/// `key=json_value` pairs. Values are JSON-encoded so spaces and newlines in
+/// payload data cannot forge an extra log line.
+async fn log_events(
+    store: &SqliteStore,
+    id: &str,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    match store.list_by_task(id).await {
+        Ok(events) if events.is_empty() => {
+            emit(out, &format!("no events for {id}"));
+            0
+        }
+        Ok(events) => {
+            for event in &events {
+                emit(out, &log_line(event));
+            }
+            0
+        }
+        Err(e) => fail(err, &format!("error: store: {e}")),
+    }
+}
+
+fn log_line(event: &Event) -> String {
+    let mut line = event_line(event);
+    for (key, value) in &event.payload {
+        let encoded = serde_json::to_string(value).unwrap_or_else(|_| format!("{value:?}"));
+        line.push(' ');
+        line.push_str(key);
+        line.push('=');
+        line.push_str(&encoded);
+    }
+    line
+}
+
 /// Printing the stream of events of the task. The order — that which gave the trait, nothing
 /// sorted and not caught up: the second order would mean the second truth about
 /// journal.
@@ -279,13 +382,6 @@ async fn watch_events(
 /// which has no description at all.
 fn event_line(event: &Event) -> String {
     format!("{} {} {}", event.ts, event.event_type, event.actor)
-}
-
-/// Code 1 and package name that implements a stub: silent refusal is prohibited
-/// By law 6 AGENTS.md — 'not implemented' is indistinguishable from 'refused'.
-fn stub(command: &str, packet: &str, err: &mut dyn Write) -> i32 {
-    emit(err, &format!("not implemented: {command} ({packet})"));
-    1
 }
 
 fn emit(w: &mut dyn Write, line: &str) {
@@ -497,21 +593,15 @@ mod tests {
     }
 
     #[test]
-    fn cli_stubs_name_their_packet() {
+    fn cli_cancel_and_logs_report_missing_task() {
         let _guard = DB_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // `watch` from the table removed M4/packet-04 (subpoint 4 — «remove the plug»,  `watch`
-        // from `run`): its contract «return 1 with text not implemented» packet
-        // Replaced with event reading, and this contract's verification now lives in
-        // `tests/cli_watch.rs` Three cases instead of one stub. `cancel` and
-        // `logs` Stubs remain — their claims are untouched.
-        for (command, packet) in [("cancel", "N2+"), ("logs", "N2+")] {
-            let (rc, out, err) = run_capture(&[command, "t-1"]);
-            assert_eq!(rc, 1, "{command} must return 1 (item 4)");
+        for command in ["cancel", "logs"] {
+            let (rc, out, err) = run_capture(&[command, &unique_id("missing")]);
+            assert_eq!(rc, 1, "{command} must return 1 for a missing task");
             assert_eq!(out, "", "{command} must not print to stdout");
-            let expected = format!("not implemented: {command} ({packet})");
             assert!(
-                err.contains(&expected),
-                "{command}: missing `{expected}`: {err}"
+                err.contains("not found"),
+                "{command}: missing `not found`: {err}"
             );
         }
     }

@@ -8,7 +8,7 @@ use stellwerk_core::contract::TaskStatus;
 
 /// The full list of statuses: the test explicitly lists them to add a new status.
 /// The terminal statuses are explicitly listed:
-const ALL: [TaskStatus; 16] = [
+const ALL: [TaskStatus; 17] = [
     TaskStatus::Draft,
     TaskStatus::Planned,
     TaskStatus::Reviewed,
@@ -22,6 +22,7 @@ const ALL: [TaskStatus; 16] = [
     TaskStatus::HumanValidated,
     TaskStatus::Refuted,
     TaskStatus::Cancelled,
+    TaskStatus::Rejected,
     TaskStatus::Done,
     TaskStatus::Failed,
     TaskStatus::Blocked,
@@ -29,12 +30,13 @@ const ALL: [TaskStatus; 16] = [
 
 /// The terminal statuses are explicitly listed: `is_terminal` The terminal statuses are explicitly listed:
 /// The terminal statuses are explicitly listed:
-const TERMINAL: [TaskStatus; 5] = [
+const TERMINAL: [TaskStatus; 6] = [
     TaskStatus::Done,
     TaskStatus::Failed,
     TaskStatus::HumanValidated,
     TaskStatus::Refuted,
     TaskStatus::Cancelled,
+    TaskStatus::Rejected,
 ];
 
 #[test]

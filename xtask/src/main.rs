@@ -236,7 +236,34 @@ const BELOW_THRESHOLD: u8 = 7;
 /// Crate under gate, named: prefix selected for future, and the list is closed here.
 const MUTATION_CRATES: [&str; 2] = ["stellwerk-task", "stellwerk-gateway"];
 /// Task names for measurement - only for hint: in `match` they are listed again (INFRA-01).
-const MUTATION_TASKS: [&str; 1] = ["mutation-run"];
+const MUTATION_TASKS: [&str; 2] = ["mutation-run", "mutation-api"];
+/// Scoped API mutation gate: the package is the CLI, but the files and tests are
+/// closed here to `api/**`, the library unit tests, and its integration test target.
+const MUTATION_API_LABEL: &str = "stellwerk-cli-api";
+const MUTATION_API_PACKAGE: &str = "stellwerk-cli";
+const MUTATION_API_ARGS: &[&str] = &[
+    "--file",
+    "crates/stellwerk-cli/src/api/**",
+    "--",
+    "--lib",
+    "--test",
+    "api",
+    "--",
+    "--test-threads=1",
+];
+/// Resource bounds for every mutation invocation. These are command-line
+/// options so ambient `CARGO_MUTANTS_*` settings cannot turn a measurement into
+/// a host-overloading run. Two jobs, an eight-task shared jobserver, and the
+/// standard 20s test-timeout floor bound builds and slow mutants; a timeout is
+/// not evidence of a code defect, so cap its cost instead of waiting longer.
+const MUTATION_RESOURCE_ARGS: &[&str] = &[
+    "--jobs",
+    "2",
+    "--jobserver-tasks",
+    "8",
+    "--minimum-test-timeout",
+    "20",
+];
 
 /// Artifact catalog. Not on tmpfs: `/tmp/store.out` did not survive reboot. Package name
 /// in the path it is mandatory — the tool renames the previous one `mutants.out`. Path
@@ -278,13 +305,14 @@ fn usage() {
     eprintln!("Warning: arguments of the task are not redirected to sets");
 }
 
-/// Mutation path environment: scratch directory and explicit nightly toolchain. Returns
+/// Mutation path environment: scratch directory, explicit nightly toolchain, and no debug symbols. Returns
 /// List of pairs, not applies them itself — the test calls the function directly and does not spawn
 /// processes.
 pub fn mutation_env() -> Vec<(&'static str, &'static str)> {
     vec![
         ("TMPDIR", MUTATION_SCRATCH),
         ("RUSTUP_TOOLCHAIN", MUTATION_TOOLCHAIN),
+        ("CARGO_PROFILE_TEST_DEBUG", "0"),
     ]
 }
 
@@ -454,8 +482,20 @@ fn refused(crate_name: &str, reason: &str) -> ExitCode {
 /// Measurement with fixed vector and artifact reading by path from code. `Err` — measurements
 /// failed, `Ok(None)` — happened, but no viable mutants (verdict — packet-24c).
 fn measure(crate_name: &str) -> Result<Option<Counters>, &'static str> {
-    let dir = format!("{MUTATION_OUT}/{crate_name}");
-    let args = ["mutants", "--package", crate_name, "--output", dir.as_str()];
+    measure_scoped(crate_name, crate_name, &[])
+}
+
+/// Measurement with a closed file/test scope. The label is the artifact directory;
+/// the package and extra arguments are literals from the caller, never from argv.
+fn measure_scoped(
+    label: &str,
+    package: &str,
+    extra_args: &[&str],
+) -> Result<Option<Counters>, &'static str> {
+    let dir = format!("{MUTATION_OUT}/{label}");
+    let mut args = vec!["mutants", "--package", package, "--output", dir.as_str()];
+    args.extend_from_slice(MUTATION_RESOURCE_ARGS);
+    args.extend_from_slice(extra_args);
     // Tool code is not going out (see module header): `2` and `3` — this is a verdict, not
     // failure, and the only code meaning 'nothing to measure' is baseline.
     match run_cargo(&args, &mutation_env()) {
@@ -499,12 +539,31 @@ fn mutation_run() -> ExitCode {
 /// `mutation-run` does not encode, because verdict is the content of the artifact, and
 /// is attested fact of measurement.
 fn mutation_task(crate_name: &str, verdict_is_exit_code: bool) -> ExitCode {
-    let Some(counts) = (match measure(crate_name) {
-        Err(reason) => return refused(crate_name, reason),
+    mutation_task_scoped(crate_name, crate_name, &[], verdict_is_exit_code)
+}
+
+/// The scoped API gate uses the CLI package but only `api/**` files and `api` tests.
+fn mutation_api_task() -> ExitCode {
+    mutation_task_scoped(
+        MUTATION_API_LABEL,
+        MUTATION_API_PACKAGE,
+        MUTATION_API_ARGS,
+        true,
+    )
+}
+
+fn mutation_task_scoped(
+    label: &str,
+    package: &str,
+    extra_args: &[&str],
+    verdict_is_exit_code: bool,
+) -> ExitCode {
+    let Some(counts) = (match measure_scoped(label, package, extra_args) {
+        Err(reason) => return refused(label, reason),
         Ok(None) => None,
         Ok(Some(counts)) => Some(counts),
     }) else {
-        eprintln!("{crate_name}: N/A — no viable mutant; no verdict");
+        eprintln!("{label}: N/A — no viable mutant; no verdict");
         return ExitCode::from(0);
     };
     let viable = counts.caught + counts.missed + counts.timeout;
@@ -522,7 +581,7 @@ fn mutation_task(crate_name: &str, verdict_is_exit_code: bool) -> ExitCode {
         format!("FAIL — below the threshold {MUTATION_THRESHOLD}%")
     };
     eprintln!(
-        "{crate_name}: {verdict} — {}.{:02}% at the threshold {MUTATION_THRESHOLD}% \
+        "{label}: {verdict} — {}.{:02}% at the threshold {MUTATION_THRESHOLD}% \
          (caught={}, missed={}, timeout={}, unviable={}, total={})",
         hundredths / 100,
         hundredths % 100,
@@ -556,6 +615,7 @@ pub fn main() -> ExitCode {
     match name {
         "mutation-task" => return mutation_task("stellwerk-task", true),
         "mutation-gateway" => return mutation_task("stellwerk-gateway", true),
+        "mutation-api" => return mutation_api_task(),
         "mutation-run" => return mutation_run(),
         _ => {}
     }

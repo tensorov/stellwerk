@@ -118,6 +118,7 @@ fn no_arguments_exits_2() {
         "red-gate-session-contract",
         "red-gate-session-failure",
         "red-gate-permission",
+        "mutation-api",
     ] {
         assert!(
             stderr.contains(expected),
@@ -408,7 +409,7 @@ fn mutation_tasks_do_not_forward_arguments() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(code_of(&out), 0, "Extra flag breaks the task: {stderr}");
     let argv = std::fs::read_to_string(dir.join("argv")).expect("The argv writes the stub.");
-    let want = "mutants --package stellwerk-task --output target/mutants/stellwerk-task";
+    let want = "mutants --package stellwerk-task --output target/mutants/stellwerk-task --jobs 2 --jobserver-tasks 8 --minimum-test-timeout 20";
     assert_eq!(argv.trim(), want, "Extra in child process: {argv}");
 }
 
@@ -464,4 +465,19 @@ fn mutation_tasks_refuse_when_missed_missing() {
         "The missed task should be rejected: {stderr}"
     );
     assert!(stderr.contains("could not be parsed"), "{stderr}");
+}
+
+/// The API mutation gate must not mutate the whole CLI: the scope is closed in
+/// xtask to the API sources, and only the API library and integration tests run against each mutant.
+#[test]
+fn mutation_api_scopes_the_cli_package_to_api_files() {
+    let dir = sandbox();
+    let out = run_with_stub(&["mutation-api"], &dir, &outcomes(5, 4, 0, 1, 0), 2);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code_of(&out), 0, "{stderr}");
+    assert!(stderr.contains("stellwerk-cli-api"), "{stderr}");
+    assert!(stderr.contains("PASS"), "{stderr}");
+    let argv = std::fs::read_to_string(dir.join("argv")).expect("The argv writes the stub.");
+    let want = "mutants --package stellwerk-cli --output target/mutants/stellwerk-cli-api --jobs 2 --jobserver-tasks 8 --minimum-test-timeout 20 --file crates/stellwerk-cli/src/api/** -- --lib --test api -- --test-threads=1";
+    assert_eq!(argv.trim(), want, "Scoped mutation argv changed: {argv}");
 }

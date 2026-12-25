@@ -43,6 +43,11 @@ real-pi = []
 
 [dev-dependencies]
 serde_json = { workspace = true }
+criterion  = { workspace = true }
+
+[[bench]]
+name = "microbenchmark"
+harness = false
 
 [lints]
 workspace = true

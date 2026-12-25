@@ -16,6 +16,9 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
       - run: cargo install --locked cargo-mutants --version 27.1.0
       - run: cargo xtask mutation-task
       - run: cargo xtask mutation-gateway
+      - run: cargo xtask mutation-api
