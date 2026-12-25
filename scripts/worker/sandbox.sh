@@ -255,7 +255,12 @@ sandbox_export() {
     git -C "$repo" branch -D "$target" >/dev/null 2>&1
     return 9
   fi
-  git -C "$repo" commit -q -m "export: $target (stellwerk-dispatch)" \
+  local -a git_ident=()
+  if ! git -C "$repo" var GIT_AUTHOR_IDENT >/dev/null 2>&1 ||
+     ! git -C "$repo" var GIT_COMMITTER_IDENT >/dev/null 2>&1; then
+    git_ident=(-c user.name=stellwerk -c user.email=stellwerk@localhost)
+  fi
+  git -C "$repo" "${git_ident[@]}" commit -q -m "export: $target (stellwerk-dispatch)" \
     -m "Package moved from sandbox by default: sandbox_build_patch + postflight." \
     -m "Export-Limit-Waiver: no. Branch: $target" || {
       echo "export: commit not created" >&2

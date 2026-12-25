@@ -113,6 +113,29 @@ else
   bad "T1 export did not fulfill the contract" "rc=$T1RC branch=$T1BR change_in_branch=$T1IN tree_dirty=$T1CLEAN" "log: $(tail -2 "$TMP/t1.log" | tr '\n' ' ')"
 fi
 
+head2 "T1b export: no git identity → fallback commit identity"
+T1BREPO="$TMP/repo1b"; mkdir -p "$T1BREPO"
+git -C "$T1BREPO" init -q
+printf 'fn main() {}\n' > "$T1BREPO/main.rs"
+git -C "$T1BREPO" add -A && git -C "$T1BREPO" -c user.email=t@t -c user.name=t commit -qm init
+SB1B="$(sandbox_create "$T1BREPO" HEAD t1b 2>/dev/null)"
+printf 'fn main() { println!("identity fallback"); }\n' > "$SB1B/main.rs"
+sandbox_build_patch "$SB1B" "$SB1B.run/sandbox.patch" >/dev/null 2>&1
+mv "$SB1B.base" "$TMP/base1b-gone"
+( unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL EMAIL; \
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null HOME="$TMP/home1b-empty" \
+  XDG_CONFIG_HOME="$TMP/xdg1b-empty" \
+  sandbox_export "$SB1B" t1b-branch "$T1BREPO" ) > "$TMP/t1b.log" 2>&1
+T1BRC=$?
+T1BBR=$(git -C "$T1BREPO" rev-parse --verify --quiet t1b-branch >/dev/null && echo yes || echo no)
+T1BIN=$(git -C "$T1BREPO" show t1b-branch:main.rs 2>/dev/null | grep -c 'identity fallback' || echo 0)
+T1BCLEAN=$(git -C "$T1BREPO" status --porcelain | wc -l | tr -d ' ')
+if [ "$T1BRC" -eq 0 ] && [ "$T1BBR" = yes ] && [ "$T1BIN" -gt 0 ] && [ "$T1BCLEAN" -eq 0 ]; then
+  ok "T1b export commits with fallback identity and leaves the tree clean."
+else
+  bad "T1b export without Git identity did not fulfill the contract" "rc=$T1BRC branch=$T1BBR change_in_branch=$T1BIN tree_dirty=$T1BCLEAN" "log: $(tail -2 "$TMP/t1b.log" | tr '\n' ' ')"
+fi
+
 # T2: export unchanged
 head2 "T2 export is empty: accepted, branch does not create"
 T2REPO="$TMP/repo2"; mkdir -p "$T2REPO"

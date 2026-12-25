@@ -263,6 +263,49 @@ fn env_read_without_answer_times_out_as_deny_with_rule_id() {
 }
 
 #[test]
+fn missing_non_secret_path_is_not_reported_as_a_secret_denial() {
+    let fixture = Fixture::new("missing");
+    let mut command = fixture.command(&[
+        "guard",
+        "--workspace",
+        fixture.work.to_str().unwrap(),
+        "--state-dir",
+        fixture.state.to_str().unwrap(),
+        "--mode",
+        "ask",
+        "--",
+        "/bin/cat",
+        "missing-dir/plain.txt",
+    ]);
+    command.env("STELLWERK_GUARD_APPROVAL_TIMEOUT_MS", "300");
+    let output = command.stdin(Stdio::null()).output().expect("run guard");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        !stdout.contains("guard.secret_read"),
+        "stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        !stdout.contains("suspended: approval required"),
+        "stdout={stdout}"
+    );
+    assert!(
+        stderr.contains("No such file or directory"),
+        "stdout={stdout} stderr={stderr}"
+    );
+    assert!(
+        !stderr.contains("Permission denied"),
+        "stdout={stdout} stderr={stderr}"
+    );
+    let _ = std::fs::remove_dir_all(&fixture.root);
+}
+
+#[test]
 fn non_secret_open_runs_without_approval_or_suspension() {
     let fixture = Fixture::new("plain");
     std::fs::write(fixture.work.join("plain.txt"), "plain-data\n").expect("plain file");

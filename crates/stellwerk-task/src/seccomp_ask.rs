@@ -379,6 +379,10 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
         };
         let path = match open_target(&notif) {
             Ok(path) => path,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                let _ = sys::send_notif(raw, &NotifResp::deny_errno(notif.id, ENOENT));
+                continue;
+            }
             Err(err) => {
                 let message = format!("cannot inspect open path in pid {}: {err}", notif.pid);
                 eprintln!("denied: {message} [{RULE_SECRET_READ}]");
@@ -485,6 +489,7 @@ fn supervise(ctx: SupervisorContext) -> Result<Supervision, AskError> {
 }
 
 const EACCES: i32 = 13;
+const ENOENT: i32 = 2;
 
 #[cfg(test)]
 mod tests {
