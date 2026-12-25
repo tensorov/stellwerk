@@ -15,7 +15,8 @@ use std::pin::Pin;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub use policy::{
-    PolicyError, PolicyLookup, PolicyManifest, PolicyRef, PolicyRule, POLICY_CHECKPOINT_EVENT,
+    PolicyError, PolicyLookup, PolicyManifest, PolicyOutcome, PolicyRef, PolicyRule,
+    POLICY_CHECKPOINT_EVENT,
 };
 
 mod policy {
@@ -72,6 +73,14 @@ mod policy {
     }
 
     impl PolicyOutcome {
+        pub fn label(self) -> &'static str {
+            match self {
+                Self::Allow => "allow",
+                Self::Ask => "ask",
+                Self::Deny => "deny",
+            }
+        }
+
         fn rank(self) -> u8 {
             match self {
                 Self::Allow => 0,
@@ -108,6 +117,18 @@ mod policy {
                 _ => false,
             }
         }
+
+        fn label(self) -> &'static str {
+            match self {
+                Self::Classified(RiskClass::R0) => "R0",
+                Self::Classified(RiskClass::R1) => "R1",
+                Self::Classified(RiskClass::R2) => "R2",
+                Self::Classified(RiskClass::R3) => "R3",
+                Self::Classified(RiskClass::R4) => "R4",
+                Self::Classified(RiskClass::R5) => "R5",
+                Self::Unclassified => "unclassified",
+            }
+        }
     }
 
     /// One policy row. `rule_id` is the stable identity that goes into the
@@ -121,6 +142,12 @@ mod policy {
         pub min_caller: PolicyLevel,
         pub outcome: PolicyOutcome,
         risk: RuleRisk,
+    }
+
+    impl PolicyRule {
+        pub fn risk_label(&self) -> &'static str {
+            self.risk.label()
+        }
     }
 
     #[derive(Debug, Clone, PartialEq, Eq)]

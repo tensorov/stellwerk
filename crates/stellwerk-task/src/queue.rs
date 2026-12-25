@@ -227,6 +227,50 @@ impl FleetQueue {
         fetch_job(&conn, id)
     }
 
+    pub fn list(&self) -> Result<Vec<QueueJob>, QueueError> {
+        let conn = self.connect()?;
+        let mut statement = conn
+            .prepare(
+                "SELECT id, task_id, payload, state, owner, lease_expires_at,
+                        attempts, max_attempts
+                 FROM fleet_queue ORDER BY created_at, id",
+            )
+            .map_err(store_error)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                    row.get::<_, Option<i64>>(5)?,
+                    row.get::<_, i64>(6)?,
+                    row.get::<_, i64>(7)?,
+                ))
+            })
+            .map_err(store_error)?;
+        let mut jobs = Vec::new();
+        for row in rows {
+            let (id, task_id, payload, state, owner, lease_expires_at, attempts, max_attempts) =
+                row.map_err(store_error)?;
+            jobs.push(QueueJob {
+                id,
+                task_id,
+                payload,
+                state: QueueState::parse(&state)?,
+                owner,
+                lease_expires_at,
+                attempts: u32::try_from(attempts)
+                    .map_err(|_| QueueError::Store(format!("invalid attempts {attempts}")))?,
+                max_attempts: u32::try_from(max_attempts).map_err(|_| {
+                    QueueError::Store(format!("invalid max_attempts {max_attempts}"))
+                })?,
+            });
+        }
+        Ok(jobs)
+    }
+
     fn connect(&self) -> Result<Connection, QueueError> {
         Connection::open(&self.path).map_err(store_error)
     }

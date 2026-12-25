@@ -1778,6 +1778,7 @@ dependencies = [
  "stellwerk-store",
  "stellwerk-task",
  "tokio",
+ "toml",
 ]
 
 [[package]]

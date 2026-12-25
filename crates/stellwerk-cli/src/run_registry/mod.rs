@@ -14,7 +14,7 @@ mod store;
 mod types;
 
 pub use self::error::RegistryError;
-pub use self::identity::ProcessIdentity;
+pub use self::identity::{default_registry_dir, ProcessIdentity};
 pub use self::record::RunRecord;
 pub use self::store::RunRegistry;
 pub use self::types::{CancelOutcome, CleanupState, RunId, RunPaths, RunState};

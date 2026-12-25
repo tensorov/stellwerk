@@ -85,7 +85,7 @@ impl RunState {
         }
     }
 
-    pub(super) fn is_terminal(self) -> bool {
+    pub fn is_terminal(self) -> bool {
         matches!(
             self,
             Self::Cancelled | Self::Exited | Self::Failed | Self::Lost

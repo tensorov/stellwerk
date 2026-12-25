@@ -8,6 +8,7 @@
 //! `main.rs`-dependencies (clap, stellwerk-registry), and the common code —
 //! `run_task`, `RunResult`, auxiliary functions — live here.
 
+pub mod api;
 pub mod build_runner;
 pub mod completions;
 pub mod guard;
@@ -718,29 +719,38 @@ pub fn spawn_detached_run_with_backend(
     path: &Path,
     backend: &RunBackendOptions,
 ) -> Result<DetachedRun, String> {
+    let registry_dir = run_registry::default_registry_dir().map_err(|e| e.to_string())?;
+    spawn_detached_run_in_registry(path, &registry_dir, backend)
+}
+
+/// Spawn a detached run against an explicit run registry directory.
+///
+/// The child process receives the same directory in `STELLWERK_RUN_DIR`, so it adopts
+/// the run from the registry the parent wrote to.
+pub fn spawn_detached_run_in_registry(
+    path: &Path,
+    registry_dir: &Path,
+    backend: &RunBackendOptions,
+) -> Result<DetachedRun, String> {
     let task_file =
         TaskFile::load(path).map_err(|e| format!("task file `{}`: {e}", path.display()))?;
     let task_id = task_file.spec.id.clone();
-    let registry = RunRegistry::open_default().map_err(|e| e.to_string())?;
+    let registry = RunRegistry::open(registry_dir).map_err(|e| e.to_string())?;
     let run_id = RunId::generate();
     let run_root = unique_temp_path("run", "")?;
     let paths = RunPaths::create(run_root).map_err(|e| e.to_string())?;
     let program =
         std::env::current_exe().map_err(|e| format!("current executable for detached run: {e}"))?;
     let mut command = std::process::Command::new(program);
-    command.arg("run");
+    command.env("STELLWERK_RUN_DIR", registry_dir);
+    command.arg("run").arg("--run-id").arg(run_id.as_str());
     if let Some(base_url) = &backend.base_url {
         command.arg("--base-url").arg(base_url);
     }
     if let Some(token_file) = &backend.token_file {
         command.arg("--token-file").arg(token_file);
     }
-    command
-        .arg("--run-id")
-        .arg(run_id.as_str())
-        .arg("--run-root")
-        .arg(&paths.run_root)
-        .arg(path);
+    command.arg("--run-root").arg(&paths.run_root).arg(path);
     registry
         .spawn_detached(&run_id, &task_id, &paths, &mut command)
         .map_err(|e| e.to_string())?;

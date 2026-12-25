@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::RegistryError;
 
-pub(super) fn default_registry_dir() -> Result<PathBuf, RegistryError> {
+pub fn default_registry_dir() -> Result<PathBuf, RegistryError> {
     if let Some(value) = std::env::var_os("STELLWERK_RUN_DIR") {
         if value.as_os_str().is_empty() {
             return Err(RegistryError::Unavailable(

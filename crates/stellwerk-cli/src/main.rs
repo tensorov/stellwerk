@@ -54,6 +54,30 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
+    /// Serve the public control-plane HTTP API
+    Serve {
+        /// Address to bind (HTTP/1.1, loopback by default)
+        #[arg(long, default_value = "127.0.0.1:8787")]
+        bind: String,
+        /// SQLite database path (default: STELLWERK_DB or XDG state)
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Detached run registry directory (default: STELLWERK_RUN_DIR or XDG runtime)
+        #[arg(long)]
+        registry: Option<PathBuf>,
+        /// File containing the operator bearer token (or STELLWERK_API_TOKEN)
+        #[arg(long)]
+        token_file: Option<PathBuf>,
+        /// Approval inbox directory (or STELLWERK_INBOX)
+        #[arg(long)]
+        approval_inbox: Option<PathBuf>,
+        /// Approver identity (or STELLWERK_APPROVER_ID)
+        #[arg(long)]
+        approver_id: Option<String>,
+        /// File containing the approver bearer token (or STELLWERK_APPROVER_TOKEN)
+        #[arg(long)]
+        approver_token_file: Option<PathBuf>,
+    },
     /// Run a task from a task.toml file
     Run {
         /// Path to the task.toml file
@@ -483,6 +507,25 @@ fn run_main(cli: &Cli) -> Result<(), String> {
         .as_ref()
         .ok_or_else(|| "no command selected (use --demo or a subcommand)".to_owned())?;
     match cmd {
+        Commands::Serve {
+            bind,
+            db,
+            registry,
+            token_file,
+            approval_inbox,
+            approver_id,
+            approver_token_file,
+        } => {
+            stellwerk_cli::api::serve(
+                bind.clone(),
+                db.clone(),
+                registry.clone(),
+                token_file.as_deref(),
+                approval_inbox.clone(),
+                approver_id.clone(),
+                approver_token_file.as_deref(),
+            )?;
+        }
         Commands::Run {
             path,
             base_url,

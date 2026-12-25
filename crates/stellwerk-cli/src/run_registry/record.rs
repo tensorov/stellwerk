@@ -24,20 +24,34 @@ pub struct RunRecord {
 
 impl RunRegistry {
     pub fn get(&self, run_id: &RunId) -> Result<Option<RunRecord>, RegistryError> {
-        let mut statement = self.conn.prepare(
-            "SELECT run_id, task_id, pid, pgid, pid_start_ticks, state, cleanup,
-                    run_root, workspace, tmp, socket_dir, sandbox, receipt_store,
-                    ledger, log, started_at, cancel_requested_at, finished_at,
-                    exit_code, detail
-             FROM runs WHERE run_id = ?1",
-        )?;
+        let mut statement = self
+            .conn
+            .prepare(&format!("{SELECT_RUN} WHERE run_id = ?1"))?;
         match statement.query_row(params![run_id.as_str()], row_to_record) {
             Ok(record) => Ok(Some(record)),
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(error) => Err(error.into()),
         }
     }
+
+    pub fn list(&self) -> Result<Vec<RunRecord>, RegistryError> {
+        let mut statement = self
+            .conn
+            .prepare(&format!("{SELECT_RUN} ORDER BY started_at, run_id"))?;
+        let rows = statement.query_map([], row_to_record)?;
+        let mut records = Vec::new();
+        for row in rows {
+            records.push(row?);
+        }
+        Ok(records)
+    }
 }
+
+const SELECT_RUN: &str = "SELECT run_id, task_id, pid, pgid, pid_start_ticks, state, cleanup,
+            run_root, workspace, tmp, socket_dir, sandbox, receipt_store,
+            ledger, log, started_at, cancel_requested_at, finished_at,
+            exit_code, detail
+     FROM runs";
 
 fn row_to_record(row: &Row<'_>) -> rusqlite::Result<RunRecord> {
     let state: String = row.get(5)?;
