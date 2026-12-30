@@ -555,6 +555,16 @@ fn mutation_dir(label: &str, shard: Option<u64>) -> String {
     }
 }
 
+fn prepare_mutation_dirs(output_dir: &str, scratch_dir: &str) -> Result<(), &'static str> {
+    let parent = std::path::Path::new(output_dir)
+        .parent()
+        .ok_or("invalid mutation output path")?;
+    std::fs::create_dir_all(parent).map_err(|_| "failed to create output parent directory")?;
+    std::fs::create_dir_all(scratch_dir)
+        .map_err(|_| "failed to create mutation scratch directory")?;
+    Ok(())
+}
+
 /// Measurement with a closed file/test scope. The label is the artifact directory;
 /// the package and extra arguments are literals from the caller, never from argv.
 fn measure_scoped(
@@ -564,10 +574,7 @@ fn measure_scoped(
     shard: Option<u64>,
 ) -> Result<Option<Counters>, &'static str> {
     let dir = mutation_dir(label, shard);
-    let parent = std::path::Path::new(&dir)
-        .parent()
-        .ok_or("invalid mutation output path")?;
-    std::fs::create_dir_all(parent).map_err(|_| "failed to create output parent directory")?;
+    prepare_mutation_dirs(&dir, MUTATION_SCRATCH)?;
     let shard_arg = shard.map(|index| format!("{index}/{MUTATION_SHARDS}"));
     let mut args = vec!["mutants", "--package", package, "--output", dir.as_str()];
     args.extend_from_slice(MUTATION_RESOURCE_ARGS);
@@ -883,5 +890,21 @@ mod tests {
             counts(0, 0, 0, 4).check().map(|got| got.is_none()),
             Ok(true)
         );
+    }
+
+    #[test]
+    fn mutation_directories_are_created_from_a_clean_root() {
+        let root = std::env::temp_dir().join(format!("xtask-mutation-dirs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let output = root.join("target/mutants/stellwerk-task");
+        let scratch = root.join("var/tmp/mutants-scratch");
+        prepare_mutation_dirs(
+            output.to_str().expect("output path is UTF-8"),
+            scratch.to_str().expect("scratch path is UTF-8"),
+        )
+        .expect("mutation directories are created");
+        assert!(output.parent().expect("output has a parent").is_dir());
+        assert!(scratch.is_dir());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
