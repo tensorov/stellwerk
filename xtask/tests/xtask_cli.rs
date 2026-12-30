@@ -493,3 +493,177 @@ fn mutation_api_scopes_the_cli_package_to_api_files() {
     let want = "mutants --package stellwerk-cli --output target/mutants/stellwerk-cli-api --jobs 2 --jobserver-tasks 8 --minimum-test-timeout 20 --file crates/stellwerk-cli/src/api/** -- --lib --test api -- --test-threads=1";
     assert_eq!(argv.trim(), want, "Scoped mutation argv changed: {argv}");
 }
+
+/// A CI shard measures only its slice and leaves the verdict to the aggregate
+/// step. The shard command must therefore succeed on a below-threshold slice:
+/// failing the matrix job would deny the aggregate a complete measurement.
+#[test]
+fn mutation_shards_measure_and_defer_the_verdict() {
+    let dir = sandbox();
+    let out = run_with_stub_env(
+        &["mutation-task"],
+        &dir,
+        &outcomes(4, 1, 3, 0, 0),
+        1,
+        &[("STELLWERK_MUTATION_SHARD", "2/8")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code_of(&out), 0, "{stderr}");
+    assert!(stderr.contains("shard 2/8"), "{stderr}");
+    assert!(stderr.contains("verdict deferred"), "{stderr}");
+    assert!(
+        !stderr.contains("PASS"),
+        "a shard must not certify itself: {stderr}"
+    );
+    assert!(
+        !stderr.contains("FAIL"),
+        "a shard must not gate itself: {stderr}"
+    );
+    let argv = std::fs::read_to_string(dir.join("argv")).expect("The argv writes the stub.");
+    let want = "mutants --package stellwerk-task --output target/mutants/stellwerk-task-shard-2 --jobs 2 --jobserver-tasks 8 --minimum-test-timeout 20 --shard 2/8 --sharding round-robin";
+    assert_eq!(argv.trim(), want, "Sharded mutation argv changed: {argv}");
+}
+
+/// Gateway builds dominate its test time, so its shards keep contiguous slices
+/// for incremental-build locality while task and API use round-robin balance.
+#[test]
+fn mutation_gateway_shards_preserve_slice_locality() {
+    let dir = sandbox();
+    let out = run_with_stub_env(
+        &["mutation-gateway"],
+        &dir,
+        &outcomes(2, 2, 0, 0, 0),
+        1,
+        &[("STELLWERK_MUTATION_SHARD", "3/8")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code_of(&out), 0, "{stderr}");
+    let argv = std::fs::read_to_string(dir.join("argv")).expect("The argv writes the stub.");
+    let want = "mutants --package stellwerk-gateway --output target/mutants/stellwerk-gateway-shard-3 --jobs 2 --jobserver-tasks 8 --minimum-test-timeout 20 --shard 3/8 --sharding slice";
+    assert_eq!(argv.trim(), want, "Sharded gateway argv changed: {argv}");
+}
+
+/// An invalid shard must be refused, never silently treated as an unsharded run.
+#[test]
+fn mutation_shards_refuse_an_invalid_environment_value() {
+    let dir = sandbox();
+    let out = run_with_stub_env(
+        &["mutation-task"],
+        &dir,
+        &outcomes(4, 4, 0, 0, 0),
+        2,
+        &[("STELLWERK_MUTATION_SHARD", "8/8")],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(code_of(&out), 0, "{stderr}");
+    assert!(
+        stderr.contains("invalid STELLWERK_MUTATION_SHARD"),
+        "{stderr}"
+    );
+    assert!(
+        !dir.join("argv").exists(),
+        "invalid shard must not invoke cargo-mutants"
+    );
+}
+
+fn write_shard_fixture(dir: &Path, label: &str, shard: usize, artifact: &str) {
+    let path = dir.join(format!(
+        "target/mutants/{label}-shard-{shard}/mutants.out/outcomes.json"
+    ));
+    std::fs::create_dir_all(path.parent().expect("fixture has a parent"))
+        .expect("fixture directory is created");
+    std::fs::write(path, artifact).expect("fixture is written");
+}
+
+/// The gate is on the sum of all shards, not on any one slice: every shard here
+/// is below 75% except the combined measurement, which is 13/16 = 81.25%.
+#[test]
+fn mutation_aggregate_sums_shards_before_applying_the_threshold() {
+    let dir = sandbox();
+    for label in ["stellwerk-task", "stellwerk-gateway", "stellwerk-cli-api"] {
+        for shard in 0..8 {
+            let artifact = match shard {
+                0 => outcomes(2, 0, 2, 0, 0),
+                1 => outcomes(2, 1, 1, 0, 0),
+                _ => outcomes(2, 2, 0, 0, 0),
+            };
+            write_shard_fixture(&dir, label, shard, &artifact);
+        }
+    }
+    let out = run_with_stub(&["mutation-aggregate"], &dir, "", 1);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code_of(&out), 0, "{stderr}");
+    for label in ["stellwerk-task", "stellwerk-gateway", "stellwerk-cli-api"] {
+        assert!(
+            stderr.contains(&format!("{label}: PASS — 81.25%")),
+            "aggregate verdict for {label} missing: {stderr}"
+        );
+    }
+}
+
+/// The aggregated verdict still fails below 75%: 8/16 = 50% here.
+#[test]
+fn mutation_aggregate_fails_below_the_threshold() {
+    let dir = sandbox();
+    for label in ["stellwerk-task", "stellwerk-gateway", "stellwerk-cli-api"] {
+        for shard in 0..8 {
+            write_shard_fixture(&dir, label, shard, &outcomes(2, 1, 1, 0, 0));
+        }
+    }
+    let out = run_with_stub(&["mutation-aggregate"], &dir, "", 1);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(code_of(&out), 0, "{stderr}");
+    assert!(
+        stderr.contains("stellwerk-task: FAIL — below the threshold 75% — 50.00%"),
+        "{stderr}"
+    );
+}
+
+/// A missing shard is absence of measurement, not a zero contribution.
+#[test]
+fn mutation_aggregate_refuses_a_missing_shard() {
+    let dir = sandbox();
+    for label in ["stellwerk-task", "stellwerk-gateway", "stellwerk-cli-api"] {
+        for shard in 0..8 {
+            if label == "stellwerk-gateway" && shard == 7 {
+                continue;
+            }
+            write_shard_fixture(&dir, label, shard, &outcomes(2, 2, 0, 0, 0));
+        }
+    }
+    let out = run_with_stub(&["mutation-aggregate"], &dir, "", 1);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(code_of(&out), 0, "{stderr}");
+    assert!(stderr.contains("stellwerk-gateway"), "{stderr}");
+    assert!(stderr.contains("shard 7"), "{stderr}");
+    assert!(stderr.contains("no outcomes.json"), "{stderr}");
+}
+
+/// The workflow must run every scope and shard independently and gate on the aggregate.
+#[test]
+fn mutation_workflow_shards_and_aggregates() {
+    let path = workspace_root().join(".github/workflows/mutation.yml");
+    let yaml = std::fs::read_to_string(path).expect("mutation workflow is readable");
+    for token in [
+        "scope: [task, gateway, api]",
+        "shard: [0, 1, 2, 3, 4, 5, 6, 7]",
+        "STELLWERK_MUTATION_SHARD: ${{ matrix.shard }}/8",
+        "uses: taiki-e/install-action@v2",
+        "tool: cargo-mutants@27.1.0",
+        "cargo xtask mutation-task",
+        "cargo xtask mutation-gateway",
+        "cargo xtask mutation-api",
+        "target/mutants/${label}-shard-${MUTATION_SHARD_INDEX}/mutants.out/outcomes.json",
+        "uses: actions/upload-artifact@v4",
+        "if-no-files-found: error",
+        "retention-days: 1",
+        "uses: actions/download-artifact@v4",
+        "merge-multiple: true",
+        "cargo xtask mutation-aggregate",
+    ] {
+        assert!(
+            yaml.contains(token),
+            "mutation workflow misses `{token}`:\n{yaml}"
+        );
+    }
+}

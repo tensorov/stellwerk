@@ -286,7 +286,9 @@ fn mutation_runs_in_a_separate_pinned_workflow_job() {
         "workflow_dispatch:",
         "fetch-depth: 0",
         "dtolnay/rust-toolchain@1.99.0",
-        "cargo install --locked cargo-mutants --version 27.1.0",
+        "uses: taiki-e/install-action@v2",
+        "tool: cargo-mutants@27.1.0",
+        "fallback: none",
         "cargo xtask mutation-task",
         "cargo xtask mutation-gateway",
     ] {
@@ -295,6 +297,10 @@ fn mutation_runs_in_a_separate_pinned_workflow_job() {
             "mutation workflow is missing `{token}`:\n{yaml}"
         );
     }
+    assert!(
+        !yaml.contains("cargo install --locked cargo-mutants"),
+        "mutation workflow must install a prebuilt cargo-mutants binary:\n{yaml}"
+    );
     assert!(
         !yaml.contains("@stable"),
         "mutation toolchain must not float on @stable:\n{yaml}"

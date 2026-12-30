@@ -10,7 +10,55 @@ on:
 
 jobs:
   mutation:
-    name: mutation
+    name: mutation (${{ matrix.scope }} ${{ matrix.shard }}/8)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [task, gateway, api]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    env:
+      STELLWERK_MUTATION_SHARD: ${{ matrix.shard }}/8
+      MUTATION_SCOPE: ${{ matrix.scope }}
+      MUTATION_SHARD_INDEX: ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - uses: kunobi-ninja/kache-action@v1
+        with: { pr-comment: false }
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-mutants@27.1.0
+          fallback: none
+      - if: matrix.scope == 'task'
+        run: cargo xtask mutation-task
+      - if: matrix.scope == 'gateway'
+        run: cargo xtask mutation-gateway
+      - if: matrix.scope == 'api'
+        run: cargo xtask mutation-api
+      - name: Stage outcomes.json
+        run: |
+          set -euo pipefail
+          case "$MUTATION_SCOPE" in
+            task) label=stellwerk-task ;;
+            gateway) label=stellwerk-gateway ;;
+            api) label=stellwerk-cli-api ;;
+          esac
+          source="target/mutants/${label}-shard-${MUTATION_SHARD_INDEX}/mutants.out/outcomes.json"
+          dest="artifacts/target/mutants/${label}-shard-${MUTATION_SHARD_INDEX}/mutants.out"
+          mkdir -p "$dest"
+          cp "$source" "$dest/outcomes.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutation-${{ matrix.scope }}-shard-${{ matrix.shard }}
+          if-no-files-found: error
+          path: artifacts/target/mutants
+          retention-days: 1
+
+  aggregate:
+    name: mutation aggregate
+    needs: mutation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +66,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.99.0
       - uses: kunobi-ninja/kache-action@v1
         with: { pr-comment: false }
-      - run: cargo install --locked cargo-mutants --version 27.1.0
-      - run: cargo xtask mutation-task
-      - run: cargo xtask mutation-gateway
-      - run: cargo xtask mutation-api
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: mutation-*-shard-*
+          merge-multiple: true
+          path: target/mutants
+      - run: cargo xtask mutation-aggregate
