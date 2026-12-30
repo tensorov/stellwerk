@@ -564,6 +564,10 @@ fn measure_scoped(
     shard: Option<u64>,
 ) -> Result<Option<Counters>, &'static str> {
     let dir = mutation_dir(label, shard);
+    let parent = std::path::Path::new(&dir)
+        .parent()
+        .ok_or("invalid mutation output path")?;
+    std::fs::create_dir_all(parent).map_err(|_| "failed to create output parent directory")?;
     let shard_arg = shard.map(|index| format!("{index}/{MUTATION_SHARDS}"));
     let mut args = vec!["mutants", "--package", package, "--output", dir.as_str()];
     args.extend_from_slice(MUTATION_RESOURCE_ARGS);

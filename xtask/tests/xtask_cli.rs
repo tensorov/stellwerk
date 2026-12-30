@@ -278,6 +278,32 @@ echo "End-to-end acceptance of the child process's stderr line." >&2
 exit CODETAIL
 "#;
 
+/// cargo-mutants 27.1.0 does not create the parent of `--output`: it fails with
+/// `create output parent directory "target/mutants/...": No such file or directory`
+/// on a clean runner where `target/mutants` is absent.
+const STUB_STRICT_PARENT: &str = r#"#!/bin/sh
+out=
+prev=
+for a in "$@"; do
+  if [ "$prev" = "--output" ]; then out=$a; fi
+  prev=$a
+done
+parent=$(dirname "$out")
+if [ ! -d "$parent" ]; then
+  echo "Error: create output parent directory \"$out\"" >&2
+  echo "    No such file or directory (os error 2)" >&2
+  exit 1
+fi
+printf '%s\n' "$*" > "$STUB_DIR/argv"
+if [ -f "$STUB_DIR/outcomes.json" ]; then
+  mkdir -p "$out/mutants.out"
+  cp "$STUB_DIR/outcomes.json" "$out/mutants.out/outcomes.json"
+fi
+echo "Mutants: the row of the child process in stdout"
+echo "End-to-end acceptance of the child process's stderr line." >&2
+exit CODETAIL
+"#;
+
 /// Temporary fixture catalog: also known as xtask working directory, so artifacts are written
 /// inside the sandbox. Counter required: tests run in parallel and would erase artifacts.
 fn sandbox() -> PathBuf {
@@ -637,6 +663,34 @@ fn mutation_aggregate_refuses_a_missing_shard() {
     assert!(stderr.contains("stellwerk-gateway"), "{stderr}");
     assert!(stderr.contains("shard 7"), "{stderr}");
     assert!(stderr.contains("no outcomes.json"), "{stderr}");
+}
+
+/// A clean runner has no `target/mutants`; the command creates it before calling cargo-mutants.
+#[test]
+fn mutation_creates_output_parent_on_clean_checkout() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = sandbox();
+    let stub = dir.join("cargo-mutants");
+    std::fs::write(&stub, STUB_STRICT_PARENT.replace("CODETAIL", "0"))
+        .expect("The stub is written.");
+    std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+        .expect("The stub is executable.");
+    std::fs::write(dir.join("outcomes.json"), outcomes(1, 1, 0, 0, 0))
+        .expect("The fixture is written.");
+    let host = std::env::var("PATH").unwrap_or_default();
+    let out = Command::new(env!("CARGO_BIN_EXE_xtask"))
+        .args(["mutation-task"])
+        .current_dir(&dir)
+        .env("PATH", format!("{}:{host}", dir.display()))
+        .env("STUB_DIR", &dir)
+        .env_remove("STELLWERK_MUTATION_SHARD")
+        .output()
+        .unwrap_or_else(|err| panic!("xtask could not be started: {err}"));
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(code_of(&out), 0, "{stderr}");
+    assert!(dir
+        .join("target/mutants/stellwerk-task/mutants.out/outcomes.json")
+        .exists());
 }
 
 /// The workflow must run every scope and shard independently and gate on the aggregate.
