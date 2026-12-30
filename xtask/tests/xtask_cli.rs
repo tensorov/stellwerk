@@ -704,6 +704,7 @@ fn mutation_workflow_shards_and_aggregates() {
         "STELLWERK_MUTATION_SHARD: ${{ matrix.shard }}/8",
         "uses: taiki-e/install-action@v2",
         "tool: cargo-mutants@27.1.0",
+        "rustup toolchain install nightly-2026-10-01 --profile minimal --component rustfmt",
         "cargo xtask mutation-task",
         "cargo xtask mutation-gateway",
         "cargo xtask mutation-api",
