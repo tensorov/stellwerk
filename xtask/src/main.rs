@@ -236,7 +236,7 @@ const BELOW_THRESHOLD: u8 = 7;
 /// Crate under gate, named: prefix selected for future, and the list is closed here.
 const MUTATION_CRATES: [&str; 2] = ["stellwerk-task", "stellwerk-gateway"];
 /// Task names for measurement - only for hint: in `match` they are listed again (INFRA-01).
-const MUTATION_TASKS: [&str; 2] = ["mutation-run", "mutation-api"];
+const MUTATION_TASKS: [&str; 3] = ["mutation-run", "mutation-api", "mutation-aggregate"];
 /// Scoped API mutation gate: the package is the CLI, but the files and tests are
 /// closed here to `api/**`, the library unit tests, and its integration test target.
 const MUTATION_API_LABEL: &str = "stellwerk-cli-api";
@@ -251,6 +251,15 @@ const MUTATION_API_ARGS: &[&str] = &[
     "--",
     "--test-threads=1",
 ];
+/// CI runs independent measurement shards and aggregates their raw counters.
+/// Eight is part of the xtask/workflow contract: an incomplete set is refused,
+/// never summed as if missing shards contributed zero.
+const MUTATION_SHARDS: u64 = 8;
+const MUTATION_SHARD_ENV: &str = "STELLWERK_MUTATION_SHARD";
+const MUTATION_SHARDING: &str = "round-robin";
+const MUTATION_GATEWAY_SHARDING: &str = "slice";
+const MUTATION_SCOPE_LABELS: [&str; 3] =
+    ["stellwerk-task", "stellwerk-gateway", MUTATION_API_LABEL];
 /// Resource bounds for every mutation invocation. These are command-line
 /// options so ambient `CARGO_MUTANTS_*` settings cannot turn a measurement into
 /// a host-overloading run. Two jobs, an eight-task shared jobserver, and the
@@ -392,16 +401,48 @@ impl Counters {
     /// `Err` — measurements did not take place. `Ok(None)` — no viable mutant: this
     /// separate state (N/A), not zero percent, because zero would mean
     /// test failure, not absence of measurement.
-    fn check(self) -> Result<Option<Self>, &'static str> {
+    fn sums(self) -> Result<Self, &'static str> {
         if self.caught + self.missed + self.timeout + self.unviable != self.total {
             return Err("sum of counters did not match total_mutants");
         }
+        Ok(self)
+    }
+
+    /// Add another shard's raw counters; validation and positive control
+    /// belong to the complete aggregate, not to an individual slice.
+    fn add(self, other: Self) -> Result<Self, &'static str> {
+        Ok(Self {
+            total: self
+                .total
+                .checked_add(other.total)
+                .ok_or("counter overflow")?,
+            caught: self
+                .caught
+                .checked_add(other.caught)
+                .ok_or("counter overflow")?,
+            missed: self
+                .missed
+                .checked_add(other.missed)
+                .ok_or("counter overflow")?,
+            timeout: self
+                .timeout
+                .checked_add(other.timeout)
+                .ok_or("counter overflow")?,
+            unviable: self
+                .unviable
+                .checked_add(other.unviable)
+                .ok_or("counter overflow")?,
+        })
+    }
+
+    fn check(self) -> Result<Option<Self>, &'static str> {
+        let counts = self.sums()?;
         // Positive control: captured mutants are present, and if caught zero — it means
         // unclear whether tests kill mutants or the tool did not collect them in scratch.
-        if self.caught == 0 && self.missed + self.timeout > 0 {
+        if counts.caught == 0 && counts.missed + counts.timeout > 0 {
             return Err("positive control not passed: viable is present, caught 0");
         }
-        Ok((self.caught + self.missed + self.timeout > 0).then_some(self))
+        Ok((counts.caught + counts.missed + counts.timeout > 0).then_some(counts))
     }
 }
 
@@ -482,7 +523,36 @@ fn refused(crate_name: &str, reason: &str) -> ExitCode {
 /// Measurement with fixed vector and artifact reading by path from code. `Err` — measurements
 /// failed, `Ok(None)` — happened, but no viable mutants (verdict — packet-24c).
 fn measure(crate_name: &str) -> Result<Option<Counters>, &'static str> {
-    measure_scoped(crate_name, crate_name, &[])
+    measure_scoped(crate_name, crate_name, &[], None)
+}
+
+/// Parse a shard selector from the workflow environment. Unset is the normal
+/// local, unsharded run; any malformed value is an explicit refusal rather than
+/// silently measuring a different scope.
+fn mutation_shard() -> Result<Option<u64>, &'static str> {
+    let Some(value) = std::env::var_os(MUTATION_SHARD_ENV) else {
+        return Ok(None);
+    };
+    let Some(value) = value.to_str() else {
+        return Err("invalid STELLWERK_MUTATION_SHARD");
+    };
+    let Some((index, total)) = value.split_once('/') else {
+        return Err("invalid STELLWERK_MUTATION_SHARD");
+    };
+    let Ok(index) = index.parse::<u64>() else {
+        return Err("invalid STELLWERK_MUTATION_SHARD");
+    };
+    if total.parse::<u64>() != Ok(MUTATION_SHARDS) || index >= MUTATION_SHARDS {
+        return Err("invalid STELLWERK_MUTATION_SHARD");
+    }
+    Ok(Some(index))
+}
+
+fn mutation_dir(label: &str, shard: Option<u64>) -> String {
+    match shard {
+        Some(index) => format!("{MUTATION_OUT}/{label}-shard-{index}"),
+        None => format!("{MUTATION_OUT}/{label}"),
+    }
 }
 
 /// Measurement with a closed file/test scope. The label is the artifact directory;
@@ -491,10 +561,20 @@ fn measure_scoped(
     label: &str,
     package: &str,
     extra_args: &[&str],
+    shard: Option<u64>,
 ) -> Result<Option<Counters>, &'static str> {
-    let dir = format!("{MUTATION_OUT}/{label}");
+    let dir = mutation_dir(label, shard);
+    let shard_arg = shard.map(|index| format!("{index}/{MUTATION_SHARDS}"));
     let mut args = vec!["mutants", "--package", package, "--output", dir.as_str()];
     args.extend_from_slice(MUTATION_RESOURCE_ARGS);
+    if let Some(shard_arg) = shard_arg.as_deref() {
+        let sharding = if label == "stellwerk-gateway" {
+            MUTATION_GATEWAY_SHARDING
+        } else {
+            MUTATION_SHARDING
+        };
+        args.extend(["--shard", shard_arg, "--sharding", sharding]);
+    }
     args.extend_from_slice(extra_args);
     // Tool code is not going out (see module header): `2` and `3` — this is a verdict, not
     // failure, and the only code meaning 'nothing to measure' is baseline.
@@ -504,6 +584,16 @@ fn measure_scoped(
         Ok(None) => return Err("cargo mutants interrupted by signal"),
         Err(_) => return Err("Failed to run cargo mutants"),
     }
+    let counts = read_measurement(&dir)?;
+    if shard.is_some() {
+        // Positive control and threshold are properties of the complete set.
+        counts.sums().map(Some)
+    } else {
+        counts.check()
+    }
+}
+
+fn read_measurement(dir: &str) -> Result<Counters, &'static str> {
     let Ok(text) = std::fs::read_to_string(format!("{dir}/{OUTCOMES}")) else {
         return Err("no outcomes.json");
     };
@@ -511,14 +601,13 @@ fn measure_scoped(
     else {
         return Err("File could not be parsed: no top-level counter");
     };
-    Counters {
+    Ok(Counters {
         total,
         caught,
         missed,
         timeout,
         unviable,
-    }
-    .check()
+    })
 }
 
 /// Measurement without verdict, across all crates: the entire set is taken, otherwise it's in the allowlist
@@ -558,13 +647,37 @@ fn mutation_task_scoped(
     extra_args: &[&str],
     verdict_is_exit_code: bool,
 ) -> ExitCode {
-    let Some(counts) = (match measure_scoped(label, package, extra_args) {
+    let shard = match mutation_shard() {
+        Ok(shard) => shard,
         Err(reason) => return refused(label, reason),
-        Ok(None) => None,
-        Ok(Some(counts)) => Some(counts),
-    }) else {
-        eprintln!("{label}: N/A — no viable mutant; no verdict");
+    };
+    let counts = match measure_scoped(label, package, extra_args, shard) {
+        Err(reason) => return refused(label, reason),
+        Ok(counts) => counts,
+    };
+    if let Some(index) = shard {
+        if let Some(counts) = counts {
+            eprintln!(
+                "{label}[shard {index}/{MUTATION_SHARDS}]: measured \
+                 (caught={}, missed={}, timeout={}, unviable={}, total={}); \
+                 verdict deferred to mutation-aggregate",
+                counts.caught, counts.missed, counts.timeout, counts.unviable, counts.total
+            );
+        } else {
+            eprintln!(
+                "{label}[shard {index}/{MUTATION_SHARDS}]: N/A — no viable mutant; \
+                 verdict deferred to mutation-aggregate"
+            );
+        }
         return ExitCode::from(0);
+    }
+    ExitCode::from(verdict_code(label, counts, verdict_is_exit_code))
+}
+
+fn verdict_code(label: &str, counts: Option<Counters>, verdict_is_exit_code: bool) -> u8 {
+    let Some(counts) = counts else {
+        eprintln!("{label}: N/A — no viable mutant; no verdict");
+        return 0;
     };
     let viable = counts.caught + counts.missed + counts.timeout;
     // Integer comparison: "on the threshold" must be PASS, but 4/5*100 in f64 —
@@ -592,10 +705,52 @@ fn mutation_task_scoped(
         counts.total
     );
     if threshold_ok || !verdict_is_exit_code {
-        ExitCode::from(0)
+        0
     } else {
-        ExitCode::from(BELOW_THRESHOLD)
+        BELOW_THRESHOLD
     }
+}
+
+fn aggregate_scope(label: &str) -> Result<Option<Counters>, String> {
+    let mut sum = Counters {
+        total: 0,
+        caught: 0,
+        missed: 0,
+        timeout: 0,
+        unviable: 0,
+    };
+    for shard in 0..MUTATION_SHARDS {
+        let dir = mutation_dir(label, Some(shard));
+        let counts = read_measurement(&dir)
+            .map_err(|reason| format!("shard {shard}: {reason}"))?
+            .sums()
+            .map_err(|reason| format!("shard {shard}: {reason}"))?;
+        sum = sum
+            .add(counts)
+            .map_err(|reason| format!("shard {shard}: {reason}"))?;
+    }
+    sum.check().map_err(str::to_string)
+}
+
+/// CI-only aggregation: the final gate is evaluated on the complete sum of the
+/// shards. A missing shard or malformed artifact is a failed measurement.
+fn mutation_aggregate() -> ExitCode {
+    let mut code = 0u8;
+    for label in MUTATION_SCOPE_LABELS {
+        match aggregate_scope(label) {
+            Err(reason) => {
+                eprintln!("{label}: measurement failed {reason}");
+                code = NO_MEASUREMENT;
+            }
+            Ok(counts) => {
+                let scope_code = verdict_code(label, counts, true);
+                if scope_code != 0 && code == 0 {
+                    code = scope_code;
+                }
+            }
+        }
+    }
+    ExitCode::from(code)
 }
 
 /// `pub`, not private: integration test includes this file as a module through
@@ -616,6 +771,7 @@ pub fn main() -> ExitCode {
         "mutation-task" => return mutation_task("stellwerk-task", true),
         "mutation-gateway" => return mutation_task("stellwerk-gateway", true),
         "mutation-api" => return mutation_api_task(),
+        "mutation-aggregate" => return mutation_aggregate(),
         "mutation-run" => return mutation_run(),
         _ => {}
     }

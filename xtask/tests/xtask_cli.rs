@@ -302,6 +302,16 @@ fn outcomes(total: u64, caught: u64, missed: u64, timeout: u64, unviable: u64) -
 }
 
 fn run_with_stub(args: &[&str], dir: &Path, artifact: &str, tool_exit: i32) -> Output {
+    run_with_stub_env(args, dir, artifact, tool_exit, &[])
+}
+
+fn run_with_stub_env(
+    args: &[&str],
+    dir: &Path,
+    artifact: &str,
+    tool_exit: i32,
+    envs: &[(&str, &str)],
+) -> Output {
     use std::os::unix::fs::PermissionsExt;
     // : the program name is found in the PATH `cargo-mutants`, but not `cargo`, the script is executed.
     // The process xtask, which does not inherit the modified PATH, but rather `cargo`receiving
@@ -322,6 +332,8 @@ fn run_with_stub(args: &[&str], dir: &Path, artifact: &str, tool_exit: i32) -> O
         .current_dir(dir)
         .env("PATH", path)
         .env("STUB_DIR", dir)
+        .env_remove("STELLWERK_MUTATION_SHARD")
+        .envs(envs.iter().copied())
         .output()
         .unwrap_or_else(|err| panic!("xtask could not be started {args:?}: {err}"))
 }
